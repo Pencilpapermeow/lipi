@@ -70,14 +70,19 @@ details.set summary{min-height:52px;display:flex;align-items:center;font-weight:
   <p class="help">Muft key: <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> par "Create API key". Key sirf isi phone mein rehti hai aur sirf Google ko jaati hai. Billing chalu mat kijiye, tabhi muft rahegi. Muft tier mein Google bheje gaye pages ko apne model sudhaarne mein istemaal kar sakta hai, isliye kuch niji mat bhejiye.</p>
   <label for="model">Model</label>
   <div class="grid"><select id="model"><option value="">Pehle key save kijiye</option></select><button id="loadModels">Refresh</button></div>
-  <p class="help">Sabse naya "Flash" (lite nahi) sabse achha muft vikalp hai. Agar "quota" wali galti aaye to doosra model chuniye.</p>
+  <p class="help">Sabse naya "Flash" (lite nahi) sabse achha muft vikalp hai. Kisi model ka aaj ka muft quota khatam ho jaaye to app apne aap agla model le leta hai, aur card par likhta hai ki page kis model ne poora kiya.</p>
   <label for="kind">Page ka prakar</label>
   <select id="kind"><option value="auto">Apne aap pehchaane (sabse achha)</option><option value="textbook">Chhapi hui kitaab / module</option><option value="notebook">Haath se likhe notes (Hindi / English / mix)</option><option value="slide">Lecture slide / video ka screenshot</option></select>
   <p class="help">"Apne aap" mein har photo pehle ek sasti request se pehchaani jaati hai: kitne page hain, kis prakar ke, kaun si kitaab aur page number. Chhape page par aapke haath se likhe answer, tick ya note ✍ ke saath alag dikhaye jaate hain.</p>
   <label for="enh">Roshni sudhaar</label>
   <select id="enh"><option value="auto">Auto: sirf jahan roshni asmaan ho (sabse achha)</option><option value="always">Hamesha</option><option value="never">Kabhi nahi</option></select>
   <p class="help">Ghar ki photo mein aksar ek taraf chhaaya ya peeli roshni hoti hai; tab fiki syahi aur pencil model ko kam dikhti hai. Yah kaagaz ko ek-sa safed aur syahi ko gehra karta hai, pen ke rang (laal, neela) wahi rehte hain. Slide aur screenshot par auto mein nahi lagta. Naye pages par lagta hai; kisi page ka asli aur sudhaara roop uske card ke "Tasveer" button se dekhiye.</p>
-  <div class="tog"><input type="checkbox" id="verify" checked><div><b>Double-check pass</b><div class="help">Doosri baar page aur har figure ki zoom ki hui tasveer ke saath milaan karke galtiyan sudhaarta hai. Dugna samay aur dugni API requests, par accuracy kaafi badhti hai.</div></div></div>
+  <div class="tog"><input type="checkbox" id="fast"><div><b>Tez (fast)</b><div class="help">Double-check pass chhod deta hai. Double-check page aur har figure ki zoom ki hui tasveer se draft ka milaan karke galtiyan pakadta hai, isliye accuracy kaafi badhti hai; par har page par ek request aur dugna samay lagta hai. Jab aaj ka muft quota kam bacha ho, tab Tez chalu kijiye.</div></div></div>
+  <details class="rules"><summary>✍ Meri likhawat <span id="rulesCount" class="mute"></span></summary>
+    <p class="help">Model aapki likhawat ke jo akshar baar-baar galat padhta hai (jaise 5 ko S), unke niyam. Ye sirf haath ke notes padhte waqt model ko bataye jaate hain, chhapi kitaab ke liye nahi. Browser ka data saaf hone par ye mit sakte hain, isliye kabhi-kabhi Export karke file rakh lijiye.</p>
+    <div id="rulesList"></div>
+    <div class="row" style="margin:10px 0 14px"><button id="rulesAdd">+ Niyam</button><button id="rulesExport">Export (JSON)</button><label class="btnlike">Import (JSON)<input id="rulesImport" type="file" accept="application/json,.json" hidden></label></div>
+  </details>
 </details>
 </div>
 
@@ -94,7 +99,8 @@ details.set summary{min-height:52px;display:flex;align-items:center;font-weight:
     <label>📷 Camera<input id="cam" type="file" accept="image/*" capture="environment"></label>
     <label>🖼 Gallery<input id="gal" type="file" accept="image/*" multiple></label>
   </div>
-  <div class="bar"><button class="acc" id="convAll">Sab pages convert karo</button><span class="mute" id="allState"></span></div>
+  <div class="bar"><button class="acc" id="convAll">Sab pages convert karo</button><button class="pri" id="resume" hidden>Jaari rakho</button><span class="mute" id="allState"></span></div>
+  <p class="mute" id="estimate" style="margin:-10px 0 16px;font-size:14px"></p>
   <div id="empty"><b>Abhi koi page nahi</b><span class="mute">Photo seedhi, poore page ki, achhi roshni mein lijiye. Tedhi ho to bhi chalegi: app khud ghuma lega. Do column wale page bhi theek padhe jaate hain.</span></div>
   <div id="pages"></div>
 </div>
@@ -132,6 +138,18 @@ textarea.ed{min-height:420px;font:14px/1.5 ui-monospace,Menlo,Consolas,monospace
 <style>
 dialog{border:0;border-radius:16px;padding:0;width:min(96vw,1100px);max-height:94vh;background:var(--card);color:var(--ink)}
 dialog::backdrop{background:#000a}
+#edExtra{overflow:auto;max-height:calc(94vh - 170px)}
+#edExtra pre{white-space:pre-wrap;word-break:break-word;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px;font-size:14px;margin:6px 0 12px}
+#edExtra textarea{min-height:160px}
+del{background:light-dark(#ffd6d6,#5a1d1d);text-decoration:line-through}
+ins{background:light-dark(#d4f3dc,#1d4a2b);text-decoration:none}
+.learn{border:1px solid var(--line);border-left:4px solid var(--acc);border-radius:12px;padding:10px 12px;margin:10px 0;background:var(--bg)}
+.lrow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}
+.lrow .pair{min-width:120px;font-weight:600}
+.lrow input{flex:1 1 220px;min-width:0}
+.rrow{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr) minmax(0,2fr) auto;gap:6px;align-items:center;margin:6px 0}
+details.rules summary{min-height:44px;display:flex;align-items:center;gap:6px;font-weight:600;cursor:pointer}
+.set .btnlike{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 14px;border:1px solid var(--line);border-radius:10px;background:var(--card);font-weight:600;cursor:pointer;margin:0!important}
 .dlg{padding:14px;display:flex;flex-direction:column;gap:10px;max-height:94vh}
 .cv{overflow:auto;flex:1;text-align:center;background:#222;border-radius:10px}
 #edCanvas{max-width:100%;max-height:calc(94vh - 200px);width:auto;height:auto;touch-action:none;cursor:crosshair;display:block;margin:0 auto}
@@ -143,6 +161,7 @@ dialog::backdrop{background:#000a}
 <dialog id="dlg"><div class="dlg">
   <div class="row"><b id="edTitle" style="flex:1"></b><button id="edClose" aria-label="Band karo">✕</button></div>
   <div class="mute" id="edHelp"></div>
+  <div id="edExtra" hidden></div>
   <div class="cv"><canvas id="edCanvas"></canvas></div>
   <div class="row" id="edBtns"></div>
 </div></dialog>

@@ -122,6 +122,13 @@ def read_reply(tag, rot=0):
 
 calls = []   # dicts: kind, model, nparts, text, tag
 CORS = {'access-control-allow-origin': '*'}
+HANG = {'on': False, 'routes': []}          # read requests never answered (to reload in the middle of a queue)
+QUOTA = set()                 # models that answer "daily quota used up"
+REGION = [0]
+QUOTA_ERR = {'error': {'code': 429, 'status': 'RESOURCE_EXHAUSTED',
+    'message': 'You exceeded your current quota. Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 250',
+    'details': [{'@type': 'type.googleapis.com/google.rpc.QuotaFailure', 'violations': [{'quotaId': 'GenerateRequestsPerDayPerProjectPerModel-FreeTier'}]},
+                {'@type': 'type.googleapis.com/google.rpc.RetryInfo', 'retryDelay': '20s'}]}}
 
 def gem(route):
     req = route.request
@@ -136,6 +143,9 @@ def gem(route):
     parts = body['contents'][0]['parts']
     t = parts[0]['text']
     c = {'model': model, 'nparts': len(parts), 'text': t, 'gc': body.get('generationConfig', {})}
+    if model in QUOTA:
+        c['kind'] = 'quota'; calls.append(c)
+        return route.fulfill(status=429, json=QUOTA_ERR, headers=CORS)
     if t.startswith('You look at a photo'):
         c['kind'] = 'layout'; c['tag'] = which(parts[1]['inline_data']['data'])
         out = json.dumps(LAYOUT[c['tag']]) if c['tag'] in LAYOUT else 'Sorry, I cannot help with that.'
@@ -143,6 +153,8 @@ def gem(route):
         c['kind'] = 'read'
         tag = 'p158' if 'number: 158' in t else 'p159' if 'number: 159' in t else 'slide' if 'PW lecture' in t else 'note06' if 'notebook-06' in t else 'fallback'
         c['tag'] = tag
+        if HANG['on']:
+            c['hung'] = True; calls.append(c); HANG['routes'].append(route); return     # never answered
         out = read_reply(tag, 90 if tag == 'fallback' else 0)
     elif t.startswith('You are a meticulous'):
         c['kind'] = 'verify'
@@ -157,6 +169,12 @@ def gem(route):
         c['segs'] = segs
         # fixes the unclosed brace; returns the unknown macro unchanged (still broken -> must be listed in notes)
         out = json.dumps([{'i': int(i), 'fixed': tex + '}' if tex.endswith('{2') else tex} for i, tex in segs])
+    elif t.startswith('Image 1 is a zoomed crop'):
+        c['kind'] = 'region'; REGION[0] += 1
+        if REGION[0] == 1:   # LaTeX-heavy, properly escaped JSON; find occurs once
+            out = json.dumps({'find': r'$$\frac{mv^2}{r} = N - mg$$', 'replace': r'$$\frac{m v^2}{r} = N + mg \quad (\theta = 30^\circ,\ \text{bottom})$$'})
+        else:                # single backslashes (\t, \f would become control characters) and a find that is not in the text
+            out = r'{"find": "this sentence is not on the page", "replace": "$\theta = 30^\circ$ and $\frac{1}{2}$, \text{ok}"}'
     elif t.startswith('Image 1 is a study'):
         c['kind'] = 'desc'; out = r'> **Figure 1:** redone description with $\theta$.'
     else:
@@ -270,6 +288,9 @@ def pure_tests(pg):
 with sync_playwright() as pw:
     b = pw.chromium.launch()
     ctx = b.new_context(viewport={'width': 800, 'height': 1280})
+    ctx.add_init_script('''Object.defineProperty(navigator, 'wakeLock', {configurable: true, value: {request: async () => {
+        window.__wl = (window.__wl || 0) + 1; const l = {released: false, listeners: [], addEventListener(t, f){ this.listeners.push(f); },
+        release: async () => { window.__wlr = (window.__wlr || 0) + 1; l.released = true; l.listeners.forEach(f => f()); }}; return l; }}});''')
     pg = ctx.new_page()
     errs = []
     pg.on('pageerror', lambda e: errs.append(str(e)))
@@ -369,6 +390,75 @@ with sync_playwright() as pw:
     pg.click(f'#ph-{darkph} [data-act=delph]'); pg.click(f'#ph-{darkph} [data-act=delph]'); time.sleep(0.5)
     pg.screenshot(path=str(T / 'shot-1.png'), full_page=True)
 
+    # [I] "Meri likhawat": seed suggestion, learn from an edit, rule reaches the next NOTEBOOK prompt only
+    lrn = pg.inner_text(f'#pg-{nid} .learn')
+    check('[I] seed suggestion (5 looks like S) shown after the first notebook read', 'Kya yah yaad' in lrn and 'sujhaav' in lrn and pg.evaluate('__lipi.rules.length') == 0, lrn)
+    pg.click(f'#pg-{nid} [data-t=txt]')
+    md_note = pg.evaluate(f"__lipi.st.pages.find(p => p.id === '{nid}').md")
+    pg.fill(f'#pg-{nid} textarea.ed', md_note.replace('$m_2$', '$m_5$'))
+    pg.click(f'#pg-{nid} [data-t=pre]'); time.sleep(0.3)
+    lrn = pg.inner_text(f'#pg-{nid} .learn')
+    check('[I] leaving the Text tab suggests the substitution m_2 -> m_5', 'm_2' in lrn and 'm_5' in lrn, lrn)
+    pg.locator(f'#pg-{nid} .learn').screenshot(path=str(T / 'shot-6-learn.png'))
+    sug = pg.evaluate(f"__lipi.st.pages.find(p => p.id === '{nid}').suggest")
+    i5 = next(i for i, r in enumerate(sug) if r['to'] == 'm_5')
+    pg.fill(f'#pg-{nid} input[data-lnote="{i5}"]', 'mera 5 kabhi 2 jaisa')
+    pg.click(f'#pg-{nid} [data-act=lyes][data-i="{i5}"]'); time.sleep(0.3)
+    pg.click(f'#pg-{nid} [data-act=lno][data-i="0"]'); time.sleep(0.3)
+    rl = pg.evaluate('__lipi.rules')
+    check('[I] only the confirmed pair is saved, with its note (seed declined)', len(rl) == 1 and rl[0]['from'] == 'm_2' and rl[0]['to'] == 'm_5' and rl[0]['note'] == 'mera 5 kabhi 2 jaisa' and not pg.query_selector(f'#pg-{nid} .learn'), rl)
+    pg.evaluate("document.querySelector('#setBox').open = true; document.querySelector('details.rules').open = true")
+    pg.locator('#setBox').screenshot(path=str(T / 'shot-7-settings.png'))
+    check('[I] Settings lists the rule', pg.eval_on_selector('#rulesList input[data-rf=to]', 'e => e.value') == 'm_5')
+    n_calls = len(calls)
+    for pid_ in (nid, spread[1]['id']):
+        pg.click(f'#pg-{pid_} [data-act=conv]'); pg.click(f'#pg-{pid_} [data-act=conv]')
+        wait_until(lambda: pg.evaluate(f"(p => p.status === 'done' && !document.querySelector('#pg-{pid_} [data-act=conv]').disabled)(__lipi.st.pages.find(p => p.id === '{pid_}'))") and len(calls) > n_calls, 30)
+        time.sleep(0.3)
+    new = calls[n_calls:]
+    rn = [c for c in new if c['kind'] == 'read' and c['tag'] == 'note06']
+    vn = [c for c in new if c['kind'] == 'verify' and 'Page note06' in c.get('draft', '')]
+    rt = [c for c in new if c['kind'] == 'read' and c['tag'] == 'p159']
+    vt = [c for c in new if c['kind'] == 'verify' and c['tag'] == 'p159']
+    hw = lambda c: "THE WRITER'S HANDWRITING" in c['text'] and '"m_2" is "m_5"' in c['text'] and 'mera 5 kabhi 2 jaisa' in c['text']
+    check('[I] the rule is in the next notebook read and verify prompts', rn and vn and hw(rn[-1]) and hw(vn[-1]), [c['kind'] for c in new])
+    check('[I] the rule is NOT in a textbook prompt', rt and vt and "WRITER'S HANDWRITING" not in rt[-1]['text'] and "WRITER'S HANDWRITING" not in vt[-1]['text'])
+    with pg.expect_download() as dl:
+        pg.click('#rulesExport')
+    exp = T / 'out' / 'rules-export.json'; dl.value.save_as(str(exp))
+    ej = json.loads(exp.read_text())
+    check('[I] Export JSON contains the rule', ej['rules'][0]['to'] == 'm_5' and ej['rules'][0]['note'] == 'mera 5 kabhi 2 jaisa', ej)
+    pg.click('#rulesList [data-rdel]'); pg.click('#rulesList [data-rdel]'); time.sleep(0.3)
+    gone = pg.evaluate('__lipi.rules.length')
+    pg.set_input_files('#rulesImport', str(exp)); time.sleep(0.5)
+    check('[I] delete, then Import JSON brings the rule back', gone == 0 and pg.evaluate('__lipi.rules.length') == 1 and pg.evaluate('__lipi.rules[0].note') == 'mera 5 kabhi 2 jaisa')
+    pg.evaluate("document.querySelector('#setBox').open = false")
+
+    # [H] region re-read: find matches once (LaTeX-heavy JSON) -> diff -> apply; then a find that does not match (single backslashes)
+    p158 = spread[0]['id']
+    def draw_region():
+        pg.click(f'#pg-{p158} [data-act=region]'); time.sleep(0.5)
+        bb = pg.locator('#edCanvas').bounding_box()
+        pg.mouse.move(bb['x'] + bb['width'] * .2, bb['y'] + bb['height'] * .4); pg.mouse.down()
+        pg.mouse.move(bb['x'] + bb['width'] * .8, bb['y'] + bb['height'] * .6, steps=5); pg.mouse.up()
+        pg.click('#edBtns [data-ed=rread]')
+    draw_region()
+    wait_until(lambda: pg.query_selector('#edBtns [data-ed=rok]'), 15)
+    rc = [c for c in calls if c['kind'] == 'region']
+    check('[H] region request: crop + whole page + current text', rc and rc[0]['nparts'] == 5 and 'CURRENT TRANSCRIPTION' in rc[0]['text'] and 'Page p158' in rc[0]['text'])
+    ex = pg.inner_html('#edExtra')
+    check('[H] find matches once: before/after diff shown', '<del>' in ex and '<ins>' in ex and 'katex' in ex, ex[:300])
+    pg.screenshot(path=str(T / 'shot-5-region.png'))
+    pg.click('#edBtns [data-ed=rok]'); time.sleep(0.4)
+    m = pg.evaluate(f"(p => [p.md, p.modelMd])(__lipi.st.pages.find(p => p.id === '{p158}'))")
+    check('[H] "Theek hai" replaces only that part (LaTeX intact)', r'N + mg \quad (\theta = 30^\circ,\ \text{bottom})$$' in m[0] and 'N - mg' not in m[0] and 'Page p158' in m[0] and r'\frac{1}{2}$' in m[0] and m[1] == m[0], m[0][-400:])
+    draw_region()
+    wait_until(lambda: pg.query_selector('#regionOut'), 15)
+    out_txt = pg.eval_on_selector('#regionOut', 'e => e.value')
+    check('[H] find does not match: replacement shown with a copy button, text not changed',
+          out_txt == r'$\theta = 30^\circ$ and $\frac{1}{2}$, \text{ok}' and pg.query_selector('#edBtns [data-ed=rcopy]') and pg.evaluate(f"__lipi.st.pages.find(p => p.id === '{p158}').md") == m[0], out_txt)
+    pg.click('#edClose'); time.sleep(0.2)
+
     # figure box editor + describe (v1 features still work)
     pid = spread[1]['id']
     pg.click(f'#pg-{pid} [data-t=fig]'); pg.click(f'#pg-{pid} [data-act=box]'); time.sleep(0.5)
@@ -427,6 +517,43 @@ with sync_playwright() as pw:
     check('v1 data is migrated (text and figure kept)', len(s4['pages']) == 1 and 'OLD v1 TEXT' in s4['pages'][0]['md'] and s4['pages'][0]['figs'] == 1)
     wait_until(lambda: pg.query_selector('.card figure img[src^="data:"]'), 15)
     check('migrated page renders its figure crop', pg.query_selector('.card figure img[src^="data:"]') is not None)
+
+    # [J] estimate, Tez, queue that survives a reload ("Jaari rakho"), wake lock, quota fallback
+    pg.set_input_files('#gal', [str(FX['print01']), str(FX['slide07'])])
+    wait_until(lambda: len(pg.evaluate('__lipi.st.photos')) == 3 and 'lagbhag' in pg.inner_text('#estimate'), 20)
+    est = pg.inner_text('#estimate')
+    check('[J] estimate before the batch (2 photos: layout 2 + read 2 + verify 2)', 'lagbhag 6 requests' in est and 'layout 2' in est and 'double-check 2' in est, est)
+    pg.evaluate("document.querySelector('#setBox').open = true"); pg.check('#fast'); time.sleep(0.2)
+    est2 = pg.inner_text('#estimate'); pg.uncheck('#fast'); pg.evaluate("document.querySelector('#setBox').open = false")
+    check('[J] Tez (fast) skips verify in the estimate', 'lagbhag 4 requests' in est2 and 'Tez' in est2, est2)
+    HANG['on'] = True
+    pg.click('#convAll')
+    wait_until(lambda: any(c.get('hung') for c in calls), 30)
+    q1 = pg.evaluate('__lipi.st.queue.length'); wl1 = pg.evaluate('window.__wl || 0')
+    check('[J] batch holds a screen wake lock while running', wl1 >= 1 and q1 == 2, (wl1, q1))
+    time.sleep(0.6)   # queue is saved
+    for r in HANG['routes']:
+        try: r.abort()
+        except Exception: pass
+    pg.reload(); pg.wait_for_function('window.__lipi && __lipi.st.photos.length === 3')
+    time.sleep(0.5)
+    check('[J] after a reload mid-batch: "Jaari rakho" offered', pg.is_visible('#resume') and 'ruk gaya' in pg.inner_text('#allState') and pg.evaluate('__lipi.st.queue.length') == 2, pg.inner_text('#allState'))
+    HANG['on'] = False; QUOTA.add('gemini-9.9-flash'); n_calls = len(calls)
+    pg.click('#resume')
+    ok = wait_until(lambda: pg.evaluate("!__lipi.running && __lipi.st.queue.length === 0 && __lipi.st.pages.length === 3 && __lipi.st.pages.every(p => p.status === 'done')"), 60)
+    check('[J] "Jaari rakho" finishes the queue', ok, pg.evaluate('__lipi.st.pages.map(p => p.status + ":" + p.err)'))
+    newp = pg.evaluate("__lipi.st.pages.filter(p => !p.md.includes('OLD v1')).map(p => ({id: p.id, model: p.model}))")
+    new = calls[n_calls:]
+    qhits = [c for c in new if c['kind'] == 'quota']
+    check('[J] daily quota -> same step retried with the next model (gemini-9.8-flash)', len(newp) == 2 and all(p['model'] == 'gemini-9.8-flash' for p in newp), newp)
+    check('[J] a used-up model is skipped for the rest of the day (only one 429)', len(qhits) == 1 and pg.evaluate("JSON.parse(localStorage.getItem('lipi.spent'))['gemini-9.9-flash']") == pg.evaluate("new Intl.DateTimeFormat('en-CA', {timeZone: 'America/Los_Angeles'}).format(new Date())"), [c['model'] for c in qhits])
+    stx = pg.inner_text(f'#pg-{newp[0]["id"]} .st')
+    check('[J] status line says which model finished the page', 'gemini-9.8-flash' in stx and 'doosre model' in stx, stx)
+    check('[J] wake lock released when the queue ends', pg.evaluate('(window.__wl || 0) >= 1 && (window.__wlr || 0) >= 1'))
+
+    sys.path.insert(0, str(T)); from real_eval import COLLECT_JS
+    col = pg.evaluate(COLLECT_JS)
+    check('real_eval collector reads every photo (text, meta, figure crops)', len(col) == 3 and all(p['md'] and all(f['src'].startswith('data:image/jpeg') for f in p['figs']) for r in col.values() for p in r['pages']), list(col))
 
     print('API calls:', [(c['kind'], c['model'], c.get('tag'), c['nparts']) for c in calls])
     check('no JS errors', not errs, errs)

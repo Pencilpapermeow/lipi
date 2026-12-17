@@ -131,8 +131,9 @@ export function profile(kind){
 
 /* [I] confirmed handwriting rules, notebook profiles only */
 export function rulesBlock(kind, rules){
-  if (!isNotebook(kind) || !rules?.length) return '';
-  const lines = rules.slice(-40).map(r => `- What can look like "${r.from}" is "${r.to}".` + (r.note ? ` (${r.note})` : ''));
+  const ok = (rules || []).filter(r => r?.from?.trim() && r?.to?.trim() && r.from.trim() !== r.to.trim() && r.from !== '?');
+  if (!isNotebook(kind) || !ok.length) return '';
+  const lines = ok.slice(-40).map(r => `- What can look like "${r.from}" is "${r.to}".` + (r.note ? ` (${r.note})` : ''));
   return `\n\nTHE WRITER'S HANDWRITING (confirmed by the writer):\n` + lines.join('\n');
 }
 
