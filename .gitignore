@@ -11,3 +11,4 @@ __pycache__/
 # Real-Gemini evaluation output (contains book pages)
 test/out/
 test/shot*.png
+test/pdfs/

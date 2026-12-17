@@ -156,8 +156,14 @@ export function tilesNote(tiles){
   return `\n\nIMAGES: Image 1 is the full page. Images 2 to ${tiles.length + 1} are zoomed tiles of the same page, each introduced by a short label; tiles overlap, so do not repeat text that appears in two tiles. Use the tiles to read small characters, but follow the reading order of the full page. Figure boxes always refer to Image 1.`;
 }
 
-export function readPrompt({kind, meta, layout, tiles, rules}){
-  return CORE + '\n\n' + profile(kind) + rulesBlock(kind, rules) + metaLine(meta) + layoutNotes(layout) + tilesNote(tiles) + '\n\n' + FORMAT;
+/* [M] a PDF page's own text layer, as a hint only */
+export function textLayerNote(t){
+  if (!t || !t.trim()) return '';
+  return '\n\nPDF TEXT LAYER: This text layer was extracted from the PDF. It may have broken maths, wrong order and broken Hindi. The image is the truth; use the text layer only to confirm spellings and numbers.\n<<<\n' + t.slice(0, 15000) + '\n>>>';
+}
+
+export function readPrompt({kind, meta, layout, tiles, rules, textLayer}){
+  return CORE + '\n\n' + profile(kind) + rulesBlock(kind, rules) + metaLine(meta) + layoutNotes(layout) + tilesNote(tiles) + textLayerNote(textLayer) + '\n\n' + FORMAT;
 }
 
 /* ---------- [F] verify pass ---------- */
@@ -192,6 +198,22 @@ DRAFT:
 }
 
 /* ---------- figure description ---------- */
+/* [M] figures of a PDF page whose text was taken from the text layer: one request, figures only */
+export function figuresPrompt({n, context}){
+  return `The ${n} image(s) are figures cropped from one study page, in order: Image k is Figure k. The page's text is already transcribed (below, figures marked [[FIG k]]); use it only to know which question each figure belongs to. For each figure write the description for an AI tutor who will never see it.
+` + RUBRIC + `
+
+Reply in exactly this format, one block per figure and nothing else:
+===FIGURE 1===
+LABEL: <a short label, e.g. "Q44: spring between two blocks">
+> **Figure 1:** <the description; all maths in LaTeX $...$>
+===FIGURE 2===
+...
+
+PAGE TEXT:
+` + context.slice(0, 12000);
+}
+
 export const P_DESC = String.raw`Image 1 is a study page (upright). Image 2 is a zoomed crop of one of its figures, Figure NUM. Write the description of Figure NUM for an AI tutor who will never see it.
 ` + RUBRIC + String.raw`
 Here is the page's text, for context about which question the figure belongs to:

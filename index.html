@@ -87,7 +87,7 @@ details.set summary{min-height:52px;display:flex;align-items:center;font-weight:
 </div>
 
 <style>
-.add{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:6px 0 14px}
+.add{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:6px 0 14px}
 .add label{display:flex;align-items:center;justify-content:center;gap:8px;min-height:64px;border-radius:14px;border:2px dashed var(--deep);font-weight:700;cursor:pointer;background:var(--card)}
 .add input{display:none}
 .bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:4px 0 18px}
@@ -98,10 +98,12 @@ details.set summary{min-height:52px;display:flex;align-items:center;font-weight:
   <div class="add">
     <label>📷 Camera<input id="cam" type="file" accept="image/*" capture="environment"></label>
     <label>🖼 Gallery<input id="gal" type="file" accept="image/*" multiple></label>
+    <label>📄 PDF<input id="pdfIn" type="file" accept="application/pdf,.pdf" multiple></label>
   </div>
   <div class="bar"><button class="acc" id="convAll">Sab pages convert karo</button><button class="pri" id="resume" hidden>Jaari rakho</button><span class="mute" id="allState"></span></div>
   <p class="mute" id="estimate" style="margin:-10px 0 16px;font-size:14px"></p>
-  <div id="empty"><b>Abhi koi page nahi</b><span class="mute">Photo seedhi, poore page ki, achhi roshni mein lijiye. Tedhi ho to bhi chalegi: app khud ghuma lega. Do column wale page bhi theek padhe jaate hain.</span></div>
+  <div id="empty"><b>Abhi koi page nahi</b><span class="mute">Photo seedhi, poore page ki, achhi roshni mein lijiye. Tedhi ho to bhi chalegi: app khud ghuma lega. Do column wale page bhi theek padhe jaate hain. PDF bhi jod sakte hain, kitni bhi badi ho.</span></div>
+  <div id="pdfs"></div>
   <div id="pages"></div>
 </div>
 
@@ -172,6 +174,44 @@ details.rules summary{min-height:44px;display:flex;align-items:center;gap:6px;fo
   <button id="dlHtml">HTML download</button>
   <button id="dlFigs">Figures download</button>
 </div></div>
+<style>
+.card.pdf{border-color:light-dark(#b9d3c4,#2f4a3d)}
+.card.pdf>.ph h3{overflow-wrap:anywhere}
+.pbody{padding:0 14px 14px}
+.psel{margin:4px 0 12px}
+.psel>summary{min-height:44px;display:flex;align-items:center;font-weight:600;cursor:pointer;list-style:none}
+.psel>summary::before{content:"▸";display:inline-block;width:1.2em;color:var(--mute)}
+.psel[open]>summary::before{content:"▾"}
+.tgrid{position:relative;overflow:auto;max-height:min(62vh,640px);margin-top:8px;border:1px solid var(--line);border-radius:12px;background:var(--bg);overscroll-behavior:contain}
+.tspace{width:1px}
+.tc{position:absolute;height:226px;margin:5px 0;padding:6px;display:flex;flex-direction:column;align-items:center;gap:4px;border:2px solid var(--line);border-radius:10px;background:var(--card);font-size:13px;color:var(--mute)}
+.tc img{width:100%;height:180px;object-fit:contain;background:#fff;border-radius:4px}
+.tc.on{border-color:var(--ok);color:var(--ink);font-weight:600}
+.tc.on::after{content:"✓";position:absolute;top:6px;right:8px;background:var(--ok);color:#fff;border-radius:99px;width:24px;height:24px;line-height:24px;font-size:14px}
+.pgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin:6px 0}
+.pgrid label{font-size:14px;font-weight:600;display:flex;flex-direction:column;gap:4px}
+.est{margin:8px 0 10px}
+.pause{border:1px solid var(--acc);background:light-dark(#fff6ee,#2a2017);border-radius:12px;padding:10px 12px;margin:0 0 12px}
+.pause button{margin-top:8px}
+.pexp{margin:0 0 12px}.pexp select{flex:1 1 220px;width:auto}.pexp button{flex:1 1 140px}
+.pcards .card{border-left:4px solid var(--line)}
+.badge{display:inline-block;font-size:12px;font-weight:700;border-radius:99px;padding:1px 9px;vertical-align:middle;background:light-dark(#e3f3ea,#1d3a2b);color:var(--ok)}
+.badge.ai{background:light-dark(#fff0e3,#3a2717);color:light-dark(#a24a00,#ffb366)}
+.ph select[data-pmode]{width:auto;flex:0 1 220px}
+.card.pdf .btnlike{display:inline-flex;align-items:center;min-height:44px;padding:0 14px;border:1px solid var(--line);border-radius:10px;background:var(--card);font-weight:600;cursor:pointer;margin-top:6px}
+dialog.small{width:min(92vw,460px)}
+</style>
+<dialog id="pwDlg" class="small"><form method="dialog" class="dlg">
+  <b>PDF ka password</b>
+  <div class="mute" id="pwMsg"></div>
+  <input id="pwIn" type="password" autocomplete="off" aria-label="Password">
+  <div class="row"><button class="pri" value="ok">Kholo</button><button value="cancel" formnovalidate>Radd karo</button></div>
+</form></dialog>
+<dialog id="stDlg" class="small"><form method="dialog" class="dlg">
+  <b>Jagah kam hai</b>
+  <div id="stMsg"></div>
+  <div class="row"><button class="pri" value="session">PDF save mat karo, sirf is session mein chalao</button><button value="cancel">Radd karo</button></div>
+</form></dialog>
 <div id="toast" role="status"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>

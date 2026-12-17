@@ -15,7 +15,7 @@ export function sections(t){
 export const noneish = s => /^(none|-\s*none)\.?$/i.test((s || '').trim());
 
 /* ---------- [G] maths segments + KaTeX check ---------- */
-const MATHRE = /\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\(([\s\S]+?)\\\)|\$([^$\n]+?)\$/g;
+const MATHRE = /(?<!\\)\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\(([\s\S]+?)\\\)|(?<!\\)\$((?:\\\$|[^$\n])+?)\$/g;   // \$ is a literal dollar, not maths
 export function mathSegments(md){
   const out = []; let m; MATHRE.lastIndex = 0;
   while ((m = MATHRE.exec(md))) {
