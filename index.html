@@ -26,6 +26,17 @@ input,select,textarea{font-size:16px;border:1px solid var(--line);border-radius:
 .mute{color:var(--mute);font-size:14px}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
+<style>
+.ph .meta{font-size:13px;color:var(--mute)}
+.warn{margin-top:6px;font-size:14px;color:light-dark(#8a4b00,#ffb366)}
+.metabox{margin:0 0 10px;font-size:14px}
+.metabox summary{cursor:pointer;color:var(--mute);min-height:36px}
+.metabox .mgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:8px;margin-top:6px}
+.metabox input{min-height:40px;padding:6px 10px;font-size:15px}
+#edBtns button{flex:1 1 auto}
+#edBtns button.sel{outline:3px solid var(--acc)}
+.cv canvas{touch-action:none}
+</style>
 </head>
 <body>
 
@@ -61,8 +72,8 @@ details.set summary{min-height:52px;display:flex;align-items:center;font-weight:
   <div class="grid"><select id="model"><option value="">Pehle key save kijiye</option></select><button id="loadModels">Refresh</button></div>
   <p class="help">Sabse naya "Flash" (lite nahi) sabse achha muft vikalp hai. Agar "quota" wali galti aaye to doosra model chuniye.</p>
   <label for="kind">Page ka prakar</label>
-  <select id="kind"><option value="auto">Apne aap pehchaane (sabse achha)</option><option value="print">Chhapi hui kitaab / module</option><option value="hand">Haath se likhe notes (Hindi / English / mix)</option></select>
-  <p class="help">Chhape page par aapke haath se likhe answer, tick ya note ✍ ke saath alag dikhaye jaate hain.</p>
+  <select id="kind"><option value="auto">Apne aap pehchaane (sabse achha)</option><option value="textbook">Chhapi hui kitaab / module</option><option value="notebook">Haath se likhe notes (Hindi / English / mix)</option><option value="slide">Lecture slide / video ka screenshot</option></select>
+  <p class="help">"Apne aap" mein har photo pehle ek sasti request se pehchaani jaati hai: kitne page hain, kis prakar ke, kaun si kitaab aur page number. Chhape page par aapke haath se likhe answer, tick ya note ✍ ke saath alag dikhaye jaate hain.</p>
   <div class="tog"><input type="checkbox" id="verify" checked><div><b>Double-check pass</b><div class="help">Doosri baar page aur har figure ki zoom ki hui tasveer ke saath milaan karke galtiyan sudhaarta hai. Dugna samay aur dugni API requests, par accuracy kaafi badhti hai.</div></div></div>
 </details>
 </div>
@@ -116,21 +127,21 @@ textarea.ed{min-height:420px;font:14px/1.5 ui-monospace,Menlo,Consolas,monospace
 </style>
 
 <style>
-dialog{border:0;border-radius:16px;padding:0;width:min(96vw,760px);max-height:94vh;background:var(--card);color:var(--ink)}
+dialog{border:0;border-radius:16px;padding:0;width:min(96vw,1100px);max-height:94vh;background:var(--card);color:var(--ink)}
 dialog::backdrop{background:#000a}
 .dlg{padding:14px;display:flex;flex-direction:column;gap:10px;max-height:94vh}
 .cv{overflow:auto;flex:1;text-align:center;background:#222;border-radius:10px}
-#edCanvas{max-width:100%;touch-action:none;cursor:crosshair;display:block;margin:0 auto}
+#edCanvas{max-width:100%;max-height:calc(94vh - 200px);width:auto;height:auto;touch-action:none;cursor:crosshair;display:block;margin:0 auto}
 #toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--deep);color:#fff;padding:12px 18px;border-radius:12px;max-width:92vw;box-shadow:0 6px 24px #0005;z-index:9;display:none}
 .export{position:fixed;left:0;right:0;bottom:0;background:var(--card);border-top:1px solid var(--line);padding:10px 16px calc(10px + env(safe-area-inset-bottom));display:none}
 .export .row{max-width:900px;margin:0 auto}
 .export button{flex:1 1 140px}
 </style>
 <dialog id="dlg"><div class="dlg">
-  <div class="row"><b id="edTitle" style="flex:1">Figure ka dabba</b><button id="edClose">✕</button></div>
-  <div class="mute">Ungli se figure ke chaaron taraf naya dabba kheenchiye. Labels aur naap ki lines bhi andar aayein.</div>
+  <div class="row"><b id="edTitle" style="flex:1"></b><button id="edClose" aria-label="Band karo">✕</button></div>
+  <div class="mute" id="edHelp"></div>
   <div class="cv"><canvas id="edCanvas"></canvas></div>
-  <div class="row"><button class="pri" id="edSave">Save</button><button id="edDel" style="color:var(--bad)">Figure hatao</button></div>
+  <div class="row" id="edBtns"></div>
 </div></dialog>
 
 <div class="export" id="exportBar"><div class="row">
@@ -144,466 +155,6 @@ dialog::backdrop{background:#000a}
 <script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/dompurify@3.5.0/dist/purify.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
-<script>
-{
-/* ---------------- prompts ---------------- */
-const RUBRIC = String.raw`The description must let a blind solver redraw the figure and solve the problem. Include, as applicable:
-- One line: what kind of figure it is and what it shows overall.
-- Every object and EVERY printed label exactly as printed (letters, masses, "Spring 1", "Motor driven pulley"...), every number with its unit, and exactly what each dimension measures (from which point to which point).
-- Layout: where each object is relative to the others (left/right/above/below, resting on, hanging from), orientation of surfaces (horizontal, vertical, inclined at angle ... measured from ...), connections (string over a pulley, spring between blocks, rod pivoted at ...).
-- Hatching means a fixed support / wall / ground / ceiling: say which surfaces are fixed. Say if a surface is marked smooth, rough or with a friction coefficient.
-- Lines: solid vs dashed vs dotted and what each appears to be (path, reference line, radius, axis); every arrow, its label and its direction; every angle: its label, its vertex and the two lines that form it.
-- Graphs: axis names, variables and units, origin, tick values, the shape of each curve (straight line, parabola, semicircle, exponential...), intercepts, slopes if evident, marked points and their coordinates.
-- Circuits: every element with its value and how the nodes connect. Chemistry: structures by name plus atom-by-atom connectivity (or SMILES), apparatus parts and their arrangement. Biology: every labelled part and what the label line points to.
-- Anything visible that the text does not state but a solver needs (which end of a rope is fixed, that a spring is horizontal, that a block sits at the edge...). Describe what is drawn; if you must infer, write "appears to". Never solve the problem. If part of the figure is cut off, say which part. Use LaTeX ($...$) for symbols and values.`;
-
-const P_MAIN = String.raw`You are converting a photo of a study page (Indian JEE / NEET / olympiad material: Physics, Chemistry, Mathematics, Biology) into text. The text will be given to an AI tutor who will NEVER see the image, so it must let them solve every question exactly as if they were holding the page. Accuracy matters more than speed: read every character carefully.
-
-STEP 1 - ORIENTATION. The photo may be sideways or upside down. Work out how many degrees the photo must be rotated CLOCKWISE so the main page reads upright: 0, 90, 180 or 270.
-
-STEP 2 - SCOPE. Transcribe only the main page in the photo. Ignore slivers of the neighbouring page, the binding, fingers, cloth and shadows. If a line is cut off at the photo's edge, write what is visible and add [cut off].
-
-STEP 3 - READING ORDER. Follow the page's own layout. On two-column pages finish the whole left column top to bottom before the right column. Keep section headings (e.g. "INTEGER TYPE QUESTIONS", "SPEED AND VELOCITY") as Markdown headings (###). Each question starts on a new line with its number in bold, e.g. **44.** Put each option on its own line: (a) ..., (b) ... Keep a question that continues into the next column in one piece.
-
-STEP 4 - FIDELITY. Copy the wording exactly. Never paraphrase, summarise, correct or solve. Keep every number, unit, sign, decimal point, subscript, superscript, prime, vector arrow, hat, bracket, blank (write ______ for a fill-in blank) and the book's own notation (ℓ as \ell, μ as \mu, θ as \theta, v₀ as v_0). Double-check easily confused pairs: 1 / l / ℓ / I, 0 / O / θ, 5 / S, 2 / z, μ / u, ν / v, × / x, minus / hyphen / dash.
-
-STEP 5 - MATHS. Write all mathematics in LaTeX: inline as $...$, standalone equations as $$...$$. Fractions \frac{}{}, roots \sqrt{}, vectors \vec{v}, units upright like $10\,\text{m/s}^2$ or $200\ \text{N m}^{-1}$. Chemistry with subscripts: $\text{H}_2\text{SO}_4$, arrows \rightarrow, \rightleftharpoons. Never write maths as plain ASCII like a/b or x^2 outside $...$.
-
-STEP 6 - FIGURES. Every diagram, graph, drawing, apparatus, circuit, structure or picture is a figure. Number figures 1, 2, 3 ... in reading order. Where the figure sits relative to the text (usually right after the text of the question it belongs to), write a line containing only [[FIG n]] and directly below it a description as a blockquote starting "> **Figure n:**".
-` + RUBRIC + String.raw`
-Data tables are not figures: write them as Markdown tables. Match-the-column lists too.
-
-STEP 7 - BOUNDING BOXES. For each figure give a box on the image EXACTLY AS YOU RECEIVED IT (before any rotation): [ymin, xmin, ymax, xmax] normalised to 0-1000, tight around the whole figure including its labels and dimension lines but excluding surrounding paragraph text.
-
-STEP 8 - DOUBT. If a character is truly unreadable, write your best reading followed by [?] and list it under UNCERTAIN. Never invent text that is not on the page.
-
-Reply in exactly this format and nothing else:
-===ROTATION===
-<0|90|180|270>
-===FIGURES===
-<JSON array like [{"id":1,"label":"two blocks joined by a spring, force F","box_2d":[ymin,xmin,ymax,xmax]}], or [] if none>
-===MARKDOWN===
-<the full page in Markdown>
-===UNCERTAIN===
-<bullet list, or "none">`;
-
-const P_HAND = String.raw`
-
-HANDWRITING RULES (apply to every handwritten part, whether the whole page is a student's notebook or only a few marks on a printed page):
-- Language: keep Hindi in Devanagari, English in Latin script, and Hinglish (Hindi written in Latin letters) exactly as the writer wrote it. Never translate. Read Devanagari matras, half-letters and the nukta carefully. Keep Devanagari digits (१, २) if the writer used them.
-- Keep the writer's own words, abbreviations (e.g. "eqn", "wrt", "∴", "∵", "s.t."), symbols and notation, even if non-standard. Do not tidy up or complete them.
-- Working and derivations: one line of working per line, in the writer's order. Keep "=" chains, "⇒" steps, side calculations (put them right after the step they belong to, as "*(side work:* ... *)*"), and final answers. Underlined, circled or boxed results go in **bold**.
-- Corrections: omit text that is struck out or scribbled over; if a value was overwritten, keep the final value. If you cannot tell which one is final, write both as "old → new [?]".
-- Layout: headings the writer made bigger or underlined become ### headings; bullets and numbered points stay as lists; arrows linking ideas (A → B) stay as arrows. A mind-map or flowchart is a figure: give its box and describe every node and every arrow (from which node to which).
-- Hand-drawn diagrams and rough sketches are figures too: describe them with the same rules as printed figures, and say which values or labels the writer added.
-- Ambiguous characters: handwriting makes 1/7, 4/9, 5/S, u/v/ν, a/α, n/η, t/+, x/×, z/2, l/1, r/γ easy to confuse. Decide from the maths and context; if still unsure, write your best reading followed by [?] and list it under UNCERTAIN with the alternatives.
-- Handwritten marks on a PRINTED page (answers written next to questions, ticks or crosses on options, underlines, margin notes): keep the printed text as it is, and put each handwritten addition in italics right after what it refers to, prefixed with ✍ , e.g. *✍ ans: (c)* or *✍ note: use energy conservation*. A tick on an option becomes *✍ ticked*.`;
-
-const KIND_HINT = {
-  auto: '\n\nFirst decide yourself whether the page is printed, handwritten, or printed with handwritten additions, and apply the matching rules.',
-  print: '\n\nThe user says this is a PRINTED page; it may still carry a few handwritten additions.',
-  hand: '\n\nThe user says this page is mostly HANDWRITTEN notes.'
-};
-
-const P_VERIFY = String.raw`You are a meticulous proofreader. Image 1 is a study page (already rotated upright). The images after it are zoomed crops of its figures, each introduced by its figure number. Below is a DRAFT transcription of the page made by another model. The final text will be given to an AI tutor who never sees the image.
-
-Check the draft against the image line by line and character by character:
-- every number, sign, decimal point, exponent, subscript, unit, Greek letter, question number, option label and option value;
-- reading order (two-column pages: whole left column first), no missing line, no duplicated line, no text from a neighbouring page;
-- every LaTeX expression is correct and would compile (balanced braces, \frac{}{} and so on), and no maths is left as plain ASCII;
-- handwritten parts: Hindi kept in Devanagari and never translated, the writer's own notation kept, struck-out text omitted, handwritten additions on a printed page kept as *✍ ...*;
-- every figure description against its zoomed crop. ` + RUBRIC + String.raw`
-Add whatever a solver would need and is missing; remove anything not actually drawn.
-Keep the format: every [[FIG n]] marker exactly where it is, blockquote descriptions starting "> **Figure n:**", headings, bold question numbers, options on their own lines. Do not solve anything.
-
-Reply in exactly this format:
-===CHANGES===
-<short bullet list of what you corrected, or "none">
-===MARKDOWN===
-<the full corrected page in Markdown>
-
-DRAFT:
-`;
-
-const P_DESC = String.raw`Image 1 is a study page (upright). Image 2 is a zoomed crop of one of its figures, Figure NUM. Write the description of Figure NUM for an AI tutor who will never see it.
-` + RUBRIC + String.raw`
-Here is the page's text, for context about which question the figure belongs to:
-CONTEXT
-Reply with only the blockquote, every line starting with "> ", the first line starting "> **Figure NUM:**".`;
-
-/* ---------------- state + storage ---------------- */
-const $ = s => document.querySelector(s);
-const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const FIGRE = /\[\[\s*FIG\s*(\d+)\s*\]\]/gi;
-const BASE = 'https://generativelanguage.googleapis.com/v1beta';
-const LS = {get(k,d){try{const v=localStorage.getItem('lipi.'+k);return v===null?d:v}catch(e){return d}}, set(k,v){try{localStorage.setItem('lipi.'+k,v)}catch(e){}}};
-let pages = [];
-const bmps = new Map(), thumbs = new Map(), busy = new Set(), tab = new Map();
-
-const idb = {
-  db: null,
-  open(){ return this.db ? Promise.resolve(this.db) : new Promise((res, rej) => {
-    const r = indexedDB.open('lipi', 1);
-    r.onupgradeneeded = () => r.result.createObjectStore('kv');
-    r.onsuccess = () => res(this.db = r.result); r.onerror = () => rej(r.error);
-  });},
-  async put(k, v){ const db = await this.open(); return new Promise((res, rej) => { const t = db.transaction('kv','readwrite'); t.objectStore('kv').put(v, k); t.oncomplete = res; t.onerror = () => rej(t.error); }); },
-  async get(k){ const db = await this.open(); return new Promise((res, rej) => { const r = db.transaction('kv').objectStore('kv').get(k); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
-};
-let saveT;
-function save(){ clearTimeout(saveT); saveT = setTimeout(() => {
-  const data = pages.map(p => ({...p, figs: p.figs.map(f => ({id:f.id, label:f.label, box:f.box}))}));
-  idb.put('pages', data).catch(() => {});
-}, 600); }
-
-function toast(msg, ms = 3200){ const t = $('#toast'); t.textContent = msg; t.style.display = 'block'; clearTimeout(t._h); t._h = setTimeout(() => t.style.display = 'none', ms); }
-
-/* ---------------- images ---------------- */
-async function getBmp(p){
-  if (!bmps.has(p.id)) bmps.set(p.id, await createImageBitmap(p.blob, {imageOrientation:'from-image'}).catch(() => createImageBitmap(p.blob)));
-  return bmps.get(p.id);
-}
-function rotCanvas(bmp, deg, max){
-  deg = ((deg % 360) + 360) % 360;
-  const s = Math.min(1, max / Math.max(bmp.width, bmp.height));
-  const w = Math.round(bmp.width * s), h = Math.round(bmp.height * s);
-  const sw = deg % 180 ? h : w, sh = deg % 180 ? w : h;
-  const c = document.createElement('canvas'); c.width = sw; c.height = sh;
-  const x = c.getContext('2d'); x.imageSmoothingQuality = 'high';
-  x.translate(sw / 2, sh / 2); x.rotate(deg * Math.PI / 180); x.drawImage(bmp, -w / 2, -h / 2, w, h);
-  return c;
-}
-function rotBox(b, deg){
-  deg = ((deg % 360) + 360) % 360; const [y0, x0, y1, x1] = b;
-  if (deg === 90) return [x0, 1000 - y1, x1, 1000 - y0];
-  if (deg === 180) return [1000 - y1, 1000 - x1, 1000 - y0, 1000 - x0];
-  if (deg === 270) return [1000 - x1, y0, 1000 - x0, y1];
-  return [y0, x0, y1, x1];
-}
-const b64 = c => c.toDataURL('image/jpeg', 0.92).split(',')[1];
-const upCache = new Map();
-function upright(p, max){
-  const k = p.id + ':' + p.rot + ':' + max;
-  if (!upCache.has(k)) { for (const key of upCache.keys()) if (key.startsWith(p.id + ':') && upCache.size > 6) upCache.delete(key); upCache.set(k, rotCanvas(bmps.get(p.id), p.rot, max)); }
-  return upCache.get(k);
-}
-function cropFig(p, f){
-  if (f.src) return f.src;
-  const up = upright(p, 2600), W = up.width, H = up.height;
-  let [y0, x0, y1, x1] = f.box.map(Number); const pad = 12;
-  y0 = Math.max(0, y0 - pad); x0 = Math.max(0, x0 - pad); y1 = Math.min(1000, y1 + pad); x1 = Math.min(1000, x1 + pad);
-  const sx = x0 / 1000 * W, sy = y0 / 1000 * H, sw = Math.max(8, (x1 - x0) / 1000 * W), sh = Math.max(8, (y1 - y0) / 1000 * H);
-  const s = Math.min(1, 1400 / Math.max(sw, sh));
-  const c = document.createElement('canvas'); c.width = Math.round(sw * s); c.height = Math.round(sh * s);
-  const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
-  x.drawImage(up, sx, sy, sw, sh, 0, 0, c.width, c.height);
-  return f.src = c.toDataURL('image/jpeg', 0.9);
-}
-async function makeThumb(p){
-  await getBmp(p);
-  thumbs.set(p.id, rotCanvas(bmps.get(p.id), p.rot, 260).toDataURL('image/jpeg', 0.8));
-}
-
-/* ---------------- Gemini ---------------- */
-let noMediaRes = LS.get('nomr', '') === '1';
-const sleep = ms => new Promise(r => setTimeout(r, ms));
-async function gemini(parts, onWait){
-  const key = LS.get('key', ''), model = LS.get('model', '');
-  if (!key) throw new Error('Settings mein Gemini API key daaliye.');
-  if (!model) throw new Error('Settings mein model chuniye (Refresh dabaiye).');
-  for (let attempt = 0; ; attempt++) {
-    const body = {contents: [{role: 'user', parts}], generationConfig: {}};
-    if (!noMediaRes) body.generationConfig.mediaResolution = 'MEDIA_RESOLUTION_HIGH';
-    let r, j;
-    try {
-      r = await fetch(`${BASE}/models/${encodeURIComponent(model)}:generateContent`, {method: 'POST', headers: {'Content-Type': 'application/json', 'x-goog-api-key': key}, body: JSON.stringify(body)});
-      j = await r.json().catch(() => ({}));
-    } catch (e) { if (attempt < 2) { onWait?.('Network mein dikkat, dobara koshish...'); await sleep(5000); continue; } throw new Error('Internet se jud nahi paaya.'); }
-    if (r.ok) {
-      const c = j.candidates?.[0];
-      const text = (c?.content?.parts || []).filter(p => !p.thought && p.text).map(p => p.text).join('');
-      if (!text) throw new Error('Model ne khaali jawab diya' + (c?.finishReason ? ` (${c.finishReason})` : '') + '. Dobara koshish kijiye.');
-      return {text, cut: c.finishReason === 'MAX_TOKENS'};
-    }
-    const msg = j.error?.message || ('HTTP ' + r.status);
-    if (r.status === 400 && !noMediaRes && /media.?resolution/i.test(msg)) { noMediaRes = true; LS.set('nomr', '1'); continue; }
-    if (r.status === 429) {
-      if (/per.?day|PerDay|daily/i.test(msg)) throw new Error('Is model ka aaj ka muft quota khatam. Settings mein doosra model chuniye, ya kal koshish kijiye.');
-      const d = (j.error?.details || []).find(x => x.retryDelay)?.retryDelay;
-      const wait = Math.min(70, Math.ceil(parseFloat(d) || 30));
-      if (attempt < 3) { for (let s = wait; s > 0; s--) { onWait?.(`Muft limit: ${s}s ruk kar dobara...`); await sleep(1000); } continue; }
-    }
-    if ((r.status >= 500) && attempt < 2) { onWait?.('Google ka server vyast hai, dobara koshish...'); await sleep(6000); continue; }
-    if (r.status === 400 && /API key/i.test(msg)) throw new Error('API key galat lag rahi hai. Settings mein jaanchiye.');
-    throw new Error(msg);
-  }
-}
-const imgPart = c => ({inline_data: {mime_type: 'image/jpeg', data: b64(c)}});
-function sections(t){
-  t = t.trim().replace(/^```[a-z]*\n([\s\S]*?)\n```$/i, '$1');
-  const o = {}, marks = []; const re = /^===\s*([A-Z]+)\s*===\s*$/gm; let m;
-  while ((m = re.exec(t))) marks.push([m[1], m.index, re.lastIndex]);
-  marks.forEach((k, i) => o[k[0]] = t.slice(k[2], i + 1 < marks.length ? marks[i + 1][1] : t.length).trim());
-  return o;
-}
-const markers = md => [...md.matchAll(FIGRE)].map(m => +m[1]);
-
-async function convert(p){
-  if (busy.has(p.id)) return; busy.add(p.id);
-  const t0 = Date.now(); let stage = '';
-  const tick = setInterval(() => status(p, `${stage} ${Math.round((Date.now() - t0) / 1000)}s`), 1000);
-  const status = (pp, s) => { pp.status = s; pp.err = ''; paintStatus(pp); };
-  try {
-    await getBmp(p);
-    const verify = $('#verify').checked, kind = $('#kind').value;
-    stage = verify ? 'Padh raha hoon (1/2)…' : 'Padh raha hoon…';
-    const sent = rotCanvas(bmps.get(p.id), p.userRot, 3072);
-    const r1 = await gemini([{text: P_MAIN + P_HAND + (KIND_HINT[kind] || KIND_HINT.auto)}, imgPart(sent)], s => stage = s);
-    const s1 = sections(r1.text);
-    if (!s1.MARKDOWN) throw new Error('Jawab ka format samajh nahi aaya. Dobara convert kijiye.');
-    const extra = ((parseInt(s1.ROTATION) || 0) % 360 + 360) % 360;
-    let figs = [];
-    try { const a = s1.FIGURES || '[]'; figs = JSON.parse(a.slice(a.indexOf('['), a.lastIndexOf(']') + 1) || '[]'); } catch (e) { figs = []; }
-    figs = figs.filter(f => Array.isArray(f.box_2d) && f.box_2d.length === 4)
-      .map((f, i) => ({id: +f.id || i + 1, label: String(f.label || ''), box: rotBox(f.box_2d.map(Number), [0, 90, 180, 270].includes(extra) ? extra : 0)}));
-    p.rot = p.userRot + ([0, 90, 180, 270].includes(extra) ? extra : 0);
-    upCache.clear(); await makeThumb(p);
-    let md = s1.MARKDOWN; const unc = (s1.UNCERTAIN || '').trim();
-    for (const n of markers(md)) if (!figs.find(f => f.id === n)) figs.push({id: n, label: '', box: [100, 100, 400, 900]});
-    p.figs = figs; p.md = md; p.uncertain = /^none\.?$/i.test(unc) ? '' : unc; p.changes = ''; p.cut = r1.cut;
-    renderPage(p);
-    if (verify) {
-      stage = 'Double-check (2/2)…';
-      const parts = [{text: P_VERIFY + md}, {text: 'Image 1: the page'}, imgPart(upright(p, 3072))];
-      for (const f of p.figs.slice(0, 12)) { cropFig(p, f); parts.push({text: `Zoomed crop of Figure ${f.id}:`}, {inline_data: {mime_type: 'image/jpeg', data: f.src.split(',')[1]}}); }
-      const r2 = await gemini(parts, s => stage = s);
-      const s2 = sections(r2.text);
-      const before = markers(md).sort().join(), after = s2.MARKDOWN ? markers(s2.MARKDOWN).sort().join() : '';
-      if (s2.MARKDOWN && !r2.cut && s2.MARKDOWN.length > md.length * 0.75 && before === after) {
-        p.md = s2.MARKDOWN; const ch = (s2.CHANGES || '').trim(); p.changes = /^none\.?$/i.test(ch) ? 'Koi badlaav nahi chahiye tha.' : ch;
-      } else p.changes = 'Double-check ka jawab adhoora tha, isliye pehla version rakha gaya.';
-    }
-    p.status = 'done'; p.at = Date.now();
-  } catch (e) {
-    p.status = 'error'; p.err = e.message || String(e);
-  } finally {
-    clearInterval(tick); busy.delete(p.id); save(); renderPage(p); paintTop();
-  }
-}
-
-async function describeFig(p, f){
-  const btn = document.querySelector(`[data-act=desc][data-f="${f.id}"][data-p="${p.id}"]`); if (btn) { btn.disabled = true; btn.textContent = 'Likh raha hoon…'; }
-  try {
-    await getBmp(p); f.src = null; cropFig(p, f);
-    const ctx = p.md.replace(FIGRE, (m, n) => `[[FIG ${n}]]`).slice(0, 12000);
-    const pr = P_DESC.replaceAll('NUM', f.id).replace('CONTEXT', ctx);
-    const r = await gemini([{text: pr}, imgPart(upright(p, 2400)), {inline_data: {mime_type: 'image/jpeg', data: f.src.split(',')[1]}}]);
-    let d = r.text.trim().replace(/^```[a-z]*\n?|```$/g, '').trim();
-    if (!d.startsWith('>')) d = d.split('\n').map(l => '> ' + l).join('\n');
-    p.md = setDesc(p.md, f.id, d); save(); renderPage(p); toast(`Figure ${f.id} ka varnan naya likha gaya.`);
-  } catch (e) { toast(e.message, 5000); renderPage(p); }
-}
-function setDesc(md, n, desc){
-  const lines = md.split('\n'); const i = lines.findIndex(l => new RegExp(String.raw`\[\[\s*FIG\s*${n}\s*\]\]`, 'i').test(l));
-  if (i < 0) return md + `\n\n[[FIG ${n}]]\n${desc}`;
-  let j = i + 1; while (j < lines.length && lines[j].trim() === '') j++;
-  let k = j; while (k < lines.length && lines[k].trimStart().startsWith('>')) k++;
-  if (k === j) k = i + 1, j = i + 1;
-  lines.splice(j, k - j, ...desc.split('\n'));
-  return lines.join('\n');
-}
-
-/* ---------------- rendering ---------------- */
-const libs = () => window.marked && window.DOMPurify && window.katex;
-function renderMD(md, figHTML){
-  if (!libs()) return '<pre style="white-space:pre-wrap">' + esc(md) + '</pre>';
-  const math = []; let t = md;
-  const keep = (tex, d) => { math.push([tex, d]); return `@@M${math.length - 1}@@`; };
-  t = t.replace(/\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]/g, (m, a, b) => keep(a ?? b, true));
-  t = t.replace(/\\\(([\s\S]+?)\\\)|\$([^$\n]+?)\$/g, (m, a, b) => keep(a ?? b, false));
-  t = t.replace(FIGRE, (m, n) => `\n\n@@F${n}@@\n\n`);
-  let h = marked.parse(t, {gfm: true, breaks: true});
-  h = DOMPurify.sanitize(h, {FORBID_TAGS: ['style', 'form', 'input', 'button', 'textarea', 'select', 'img'], FORBID_ATTR: ['style', 'color', 'bgcolor']});
-  h = h.replace(/<p>@@F(\d+)@@<\/p>|@@F(\d+)@@/g, (m, a, b) => figHTML(+(a || b)));
-  h = h.replace(/@@M(\d+)@@/g, (m, i) => { const [tex, d] = math[+i]; try { return katex.renderToString(tex, {displayMode: d, throwOnError: false, strict: 'ignore'}); } catch (e) { return esc(tex); } });
-  return h;
-}
-const figBlock = (p, idx) => n => { const f = p.figs.find(f => f.id === n); if (!f) return `<p><i>[Figure ${n}]</i></p>`; return `<figure class="fig"><img alt="Figure ${n}" src="${cropFig(p, f)}"><figcaption>Figure ${n}${f.label ? ' — ' + esc(f.label) : ''} · fig-p${idx + 1}-${n}.jpg</figcaption></figure>`; };
-
-function stText(p){
-  if (busy.has(p.id)) return [p.status, ''];
-  if (p.status === 'error') return ['Galti: ' + p.err, 'err'];
-  if (p.status === 'done') return [`Taiyaar · ${p.figs.length} figure${p.figs.length === 1 ? '' : 's'}${p.cut ? ' · jawab beech mein kata, dobara convert kijiye' : ''}`, 'ok'];
-  return ['Convert hona baaki', ''];
-}
-function paintStatus(p){ const el = document.querySelector(`#pg-${p.id} .st`); if (!el) return; const [t, c] = stText(p); el.textContent = t; el.className = 'st ' + c; }
-
-function cardHTML(p, idx){
-  const [st, cls] = stText(p), b = busy.has(p.id), cur = tab.get(p.id) || 'pre';
-  let h = `<div class="ph"><img alt="" src="${thumbs.get(p.id) || ''}"><div>
-    <h3>Page ${idx + 1}</h3><div class="st ${cls}">${esc(st)}</div>
-    <div class="row" style="margin-top:8px">
-      <button data-act="rot" data-d="-90" data-p="${p.id}" aria-label="Baayen ghumao" ${b ? 'disabled' : ''}>↺</button>
-      <button data-act="rot" data-d="90" data-p="${p.id}" aria-label="Daayen ghumao" ${b ? 'disabled' : ''}>↻</button>
-      <button class="pri" data-act="conv" data-p="${p.id}" ${b ? 'disabled' : ''}>${p.md ? 'Dobara convert' : 'Convert'}</button>
-      <button data-act="del" data-p="${p.id}" ${b ? 'disabled' : ''} aria-label="Page hatao">🗑</button>
-    </div></div></div>`;
-  if (!p.md) return h;
-  h += `<div class="tabs" role="tablist">
-    <button role="tab" data-act="tab" data-t="pre" data-p="${p.id}" aria-selected="${cur === 'pre'}">Preview</button>
-    <button role="tab" data-act="tab" data-t="txt" data-p="${p.id}" aria-selected="${cur === 'txt'}">Text</button>
-    <button role="tab" data-act="tab" data-t="fig" data-p="${p.id}" aria-selected="${cur === 'fig'}">Figures (${p.figs.length})</button></div>`;
-  h += `<div class="pane" ${cur === 'pre' ? '' : 'hidden'} data-pane="pre"><div class="md">${renderMD(p.md, figBlock(p, idx))}</div>`;
-  if (p.changes || p.uncertain) h += `<div class="notes">${p.changes ? `<details><summary>Double-check ne kya sudhara</summary><div class="md">${renderMD(p.changes, () => '')}</div></details>` : ''}${p.uncertain ? `<details open><summary>Inhe ek baar khud dekh lijiye</summary><div class="md">${renderMD(p.uncertain, () => '')}</div></details>` : ''}</div>`;
-  h += `<div class="row" style="margin-top:12px"><button data-act="copy1" data-p="${p.id}">Is page ka text copy</button></div></div>`;
-  h += `<div class="pane" ${cur === 'txt' ? '' : 'hidden'} data-pane="txt"><textarea class="ed" data-p="${p.id}" aria-label="Page ${idx + 1} ka text">${esc(p.md)}</textarea><div class="mute">Yahan seedhe sudhaar sakte hain. [[FIG n]] jahan likha hai wahan figure ki tasveer lagegi.</div></div>`;
-  h += `<div class="pane" ${cur === 'fig' ? '' : 'hidden'} data-pane="fig"><div class="figs">` + p.figs.map(f => `<div class="fc"><img alt="" src="${cropFig(p, f)}"><b>Figure ${f.id}</b><span class="mute">${esc(f.label)}</span>
-    <button data-act="box" data-p="${p.id}" data-f="${f.id}">Dabba theek karo</button>
-    <button data-act="desc" data-p="${p.id}" data-f="${f.id}">Varnan dobara likho</button></div>`).join('') +
-    `</div><div class="row" style="margin-top:12px"><button data-act="addfig" data-p="${p.id}">+ Chhoota figure jodo</button></div><p class="mute">Agar kisi figure ka dabba galat kata ho to "Dabba theek karo". Dabba badalne ke baad "Varnan dobara likho" dabaiye taaki varnan nayi tasveer se mel khaaye.</p></div>`;
-  return h;
-}
-async function renderPage(p){
-  const idx = pages.indexOf(p); if (idx < 0) return;
-  await getBmp(p).catch(() => {}); if (!thumbs.has(p.id)) await makeThumb(p).catch(() => {});
-  let el = document.getElementById('pg-' + p.id);
-  if (!el) { el = document.createElement('article'); el.className = 'card'; el.id = 'pg-' + p.id; $('#pages').append(el); }
-  el.innerHTML = cardHTML(p, idx);
-}
-function renderAll(){ $('#pages').innerHTML = ''; pages.forEach(renderPage); paintTop(); }
-function paintTop(){
-  $('#empty').hidden = pages.length > 0;
-  const done = pages.filter(p => p.md).length;
-  $('#exportBar').style.display = done ? 'block' : 'none';
-  $('#allState').textContent = pages.length ? `${done}/${pages.length} taiyaar` : '';
-  document.body.style.paddingBottom = done ? '90px' : '0';
-}
-
-/* ---------------- export ---------------- */
-const ready = () => pages.filter(p => p.md);
-function exportText(){
-  return ready().map(p => { const i = pages.indexOf(p);
-    return `<!-- Page ${i + 1} -->\n` + p.md.replace(FIGRE, (m, n) => { const f = p.figs.find(f => f.id === +n); return `**[Figure P${i + 1}-${n}${f?.label ? ': ' + f.label : ''} · image: fig-p${i + 1}-${n}.jpg]**`; });
-  }).join('\n\n---\n\n');
-}
-async function copyText(t){ try { await navigator.clipboard.writeText(t); toast('Copy ho gaya. Ab jahan chahein paste kijiye.'); } catch (e) { const ta = document.createElement('textarea'); ta.value = t; document.body.append(ta); ta.select(); try { document.execCommand('copy'); toast('Copy ho gaya.'); } catch (_) { toast('Copy nahi hua; Text tab se khud select kijiye.'); } ta.remove(); } }
-const dataBlob = async u => (await fetch(u)).blob();
-function figFiles(){ const out = []; for (const p of ready()) { const i = pages.indexOf(p); for (const f of p.figs) out.push([`fig-p${i + 1}-${f.id}.jpg`, cropFig(p, f)]); } return out; }
-function download(name, blob){ const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000); }
-function htmlDoc(){
-  const body = ready().map(p => { const i = pages.indexOf(p); return `<section><h2 class="pg">Page ${i + 1}</h2>${renderMD(p.md, figBlock(p, i))}</section>`; }).join('<hr>');
-  return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Lipi pages</title><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css"><style>body{font:16px/1.55 "Noto Sans",system-ui,sans-serif;max-width:820px;margin:0 auto;padding:16px;color:#14201a}blockquote{margin:10px 0;padding:8px 12px;border-left:4px solid #ff7a1a;background:#fff6ee}figure{text-align:center;margin:12px 0}figure img{max-width:100%;border:1px solid #ddd}figcaption{font-size:13px;color:#666}.katex-display{overflow-x:auto}h2.pg{color:#0f3d2e}table{border-collapse:collapse}td,th{border:1px solid #ccc;padding:4px 8px}</style></head><body>${body}</body></html>`;
-}
-
-/* ---------------- crop editor ---------------- */
-const ed = {p: null, f: null, box: null, start: null};
-function edDraw(){
-  const c = $('#edCanvas'), x = c.getContext('2d'), up = upright(ed.p, 1600);
-  x.drawImage(up, 0, 0);
-  if (!ed.box) return;
-  const [y0, x0, y1, x1] = ed.box, W = c.width, H = c.height;
-  const r = [x0 / 1000 * W, y0 / 1000 * H, (x1 - x0) / 1000 * W, (y1 - y0) / 1000 * H];
-  x.fillStyle = '#0008'; x.fillRect(0, 0, W, r[1]); x.fillRect(0, r[1] + r[3], W, H - r[1] - r[3]); x.fillRect(0, r[1], r[0], r[3]); x.fillRect(r[0] + r[2], r[1], W - r[0] - r[2], r[3]);
-  x.lineWidth = Math.max(3, W / 300); x.strokeStyle = '#ff7a1a'; x.strokeRect(...r);
-}
-async function openEditor(p, f){
-  await getBmp(p); ed.p = p; ed.f = f; ed.box = f ? [...f.box] : null;
-  const up = upright(p, 1600), c = $('#edCanvas'); c.width = up.width; c.height = up.height;
-  $('#edTitle').textContent = f ? `Figure ${f.id} ka dabba` : 'Naya figure: dabba kheenchiye';
-  $('#edDel').hidden = !f; edDraw(); $('#dlg').showModal();
-}
-function edPt(e){ const r = $('#edCanvas').getBoundingClientRect(); return [Math.min(1000, Math.max(0, (e.clientY - r.top) / r.height * 1000)), Math.min(1000, Math.max(0, (e.clientX - r.left) / r.width * 1000))]; }
-
-/* ---------------- events ---------------- */
-async function addFiles(list){
-  for (const file of list) { if (!file.type.startsWith('image/')) continue;
-    const p = {id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name: file.name, blob: file, userRot: 0, rot: 0, status: '', md: '', figs: [], changes: '', uncertain: ''};
-    pages.push(p); await renderPage(p); }
-  save(); paintTop();
-}
-$('#cam').onchange = e => { const fs = [...e.target.files]; e.target.value = ''; addFiles(fs); };
-$('#gal').onchange = e => { const fs = [...e.target.files]; e.target.value = ''; addFiles(fs); };
-$('#convAll').onclick = async () => {
-  const todo = pages.filter(p => !p.md && !busy.has(p.id)); if (!todo.length) return toast('Sab pages pehle se taiyaar hain. Kisi ko dobara chahiye to uska "Dobara convert" dabaiye.');
-  $('#convAll').disabled = true; for (const p of todo) await convert(p); $('#convAll').disabled = false;
-};
-$('#pages').addEventListener('click', async e => {
-  const b = e.target.closest('button[data-act]'); if (!b) return;
-  const p = pages.find(p => p.id === b.dataset.p); if (!p) return;
-  const f = p.figs.find(f => f.id === +b.dataset.f), act = b.dataset.act;
-  if (act === 'conv') { if (p.md && !b.dataset.sure) { b.dataset.sure = 1; b.textContent = 'Pakka? Purana text hatega'; return; } convert(p); }
-  else if (act === 'rot') { const d = +b.dataset.d; p.userRot = (p.userRot + d + 360) % 360; p.rot = (p.rot + d + 360) % 360; p.figs.forEach(f => { f.box = rotBox(f.box, d); f.src = null; }); upCache.clear(); await makeThumb(p); save(); renderPage(p); }
-  else if (act === 'del') { if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = 'Pakka hatao?'; return; } pages = pages.filter(x => x !== p); bmps.delete(p.id); save(); renderAll(); }
-  else if (act === 'tab') { tab.set(p.id, b.dataset.t); renderPage(p); }
-  else if (act === 'copy1') { const i = pages.indexOf(p); copyText(p.md.replace(FIGRE, (m, n) => `**[Figure P${i + 1}-${n} · image: fig-p${i + 1}-${n}.jpg]**`)); }
-  else if (act === 'box') openEditor(p, f);
-  else if (act === 'addfig') openEditor(p, null);
-  else if (act === 'desc' && f) describeFig(p, f);
-});
-let typeT;
-$('#pages').addEventListener('input', e => { const ta = e.target.closest('textarea.ed'); if (!ta) return; const p = pages.find(p => p.id === ta.dataset.p); if (!p) return; p.md = ta.value; clearTimeout(typeT); typeT = setTimeout(() => { save(); const pane = document.querySelector(`#pg-${p.id} [data-pane=pre] .md`); if (pane) pane.innerHTML = renderMD(p.md, figBlock(p, pages.indexOf(p))); }, 500); });
-
-const cv = $('#edCanvas');
-cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); ed.start = edPt(e); ed.box = [...ed.start, ...ed.start]; edDraw(); });
-cv.addEventListener('pointermove', e => { if (!ed.start) return; const [y, x] = edPt(e), [sy, sx] = ed.start; ed.box = [Math.min(sy, y), Math.min(sx, x), Math.max(sy, y), Math.max(sx, x)]; edDraw(); });
-cv.addEventListener('pointerup', () => ed.start = null);
-$('#edClose').onclick = () => $('#dlg').close();
-$('#edSave').onclick = () => {
-  const p = ed.p, bx = ed.box;
-  if (!bx || bx[2] - bx[0] < 15 || bx[3] - bx[1] < 15) return toast('Pehle figure ke chaaron taraf dabba kheenchiye.');
-  if (ed.f) { ed.f.box = bx.map(Math.round); ed.f.src = null; }
-  else { const id = Math.max(0, ...p.figs.map(f => f.id)) + 1; p.figs.push({id, label: '', box: bx.map(Math.round)}); p.md += `\n\n[[FIG ${id}]]\n> **Figure ${id}:** (varnan baaki: Figures tab mein "Varnan dobara likho" dabaiye, aur [[FIG ${id}]] ko Text tab mein sahi jagah le jaaiye)`; tab.set(p.id, 'fig'); }
-  $('#dlg').close(); save(); renderPage(p);
-};
-$('#edDel').onclick = () => { const p = ed.p, f = ed.f; if (!f) return; p.figs = p.figs.filter(x => x !== f); p.md = setDesc(p.md, f.id, '').replace(new RegExp(String.raw`\n?\[\[\s*FIG\s*${f.id}\s*\]\]\n?`, 'i'), '\n'); $('#dlg').close(); save(); renderPage(p); };
-
-$('#copyAll').onclick = () => copyText(exportText());
-$('#shareAll').onclick = async () => {
-  try {
-    const files = [new File([exportText()], 'pages.md', {type: 'text/plain'})];
-    for (const [n, u] of figFiles()) files.push(new File([await dataBlob(u)], n, {type: 'image/jpeg'}));
-    if (navigator.canShare?.({files})) await navigator.share({files, title: 'Lipi pages'});
-    else { toast('Is browser mein files share nahi hoti. Text copy karke figures alag download kijiye.', 5000); }
-  } catch (e) { if (e.name !== 'AbortError') toast('Share nahi hua: ' + e.message, 5000); }
-};
-$('#dlHtml').onclick = () => download('lipi-pages.html', new Blob([htmlDoc()], {type: 'text/html'}));
-$('#dlFigs').onclick = async () => { const fs = figFiles(); if (!fs.length) return toast('Koi figure nahi hai.'); for (const [n, u] of fs) { download(n, await dataBlob(u)); await sleep(350); } };
-
-/* settings */
-function paintKey(){ $('#keyState').textContent = LS.get('key', '') ? (LS.get('model', '') ? '✓ taiyaar' : 'model chuniye') : 'key chahiye'; }
-async function loadModels(){
-  const key = LS.get('key', ''); if (!key) return toast('Pehle key daaliye.');
-  $('#loadModels').disabled = true; $('#loadModels').textContent = '…';
-  try {
-    const r = await fetch(`${BASE}/models?pageSize=1000`, {headers: {'x-goog-api-key': key}}); const j = await r.json();
-    if (!r.ok) throw new Error(j.error?.message || 'HTTP ' + r.status);
-    const ver = n => parseFloat((n.match(/gemini-(\d+(?:\.\d+)?)/) || [])[1] || 0);
-    const score = n => ver(n) * 10 + (/flash/.test(n) && !/lite/.test(n) ? 3 : /pro/.test(n) ? 2 : 0) - (/preview|exp/.test(n) ? 0.5 : 0);
-    const ms = (j.models || []).filter(m => m.supportedGenerationMethods?.includes('generateContent') && /^models\/gemini/.test(m.name) && !/(tts|image|embed|live|audio|transcri|robotics|computer|banana)/i.test(m.name))
-      .map(m => ({id: m.name.replace('models/', ''), label: m.displayName || m.name})).sort((a, b) => score(b.id) - score(a.id));
-    if (!ms.length) throw new Error('Koi model nahi mila.');
-    const cur = LS.get('model', ''); const pick = ms.find(m => m.id === cur) ? cur : ms[0].id;
-    $('#model').innerHTML = ms.map(m => `<option value="${esc(m.id)}">${esc(m.label)} (${esc(m.id)})</option>`).join('');
-    $('#model').value = pick; LS.set('model', pick); LS.set('models', JSON.stringify(ms)); toast('Models aa gaye. Chuna gaya: ' + pick);
-  } catch (e) { toast('Models nahi aaye: ' + e.message, 6000); }
-  finally { $('#loadModels').disabled = false; $('#loadModels').textContent = 'Refresh'; paintKey(); }
-}
-$('#keySave').onclick = () => { const k = $('#key').value.trim(); if (!k) return toast('Key khaali hai.'); LS.set('key', k); paintKey(); loadModels(); };
-$('#loadModels').onclick = loadModels;
-$('#model').onchange = e => { LS.set('model', e.target.value); paintKey(); };
-$('#verify').onchange = e => LS.set('verify', e.target.checked ? '1' : '0');
-$('#kind').onchange = e => LS.set('kind', e.target.value);
-
-/* boot */
-(async () => {
-  $('#key').value = LS.get('key', ''); $('#verify').checked = LS.get('verify', '1') === '1'; $('#kind').value = KIND_HINT[LS.get('kind', 'auto')] ? LS.get('kind', 'auto') : 'auto';
-  try { const ms = JSON.parse(LS.get('models', '[]')); if (ms.length) { $('#model').innerHTML = ms.map(m => `<option value="${esc(m.id)}">${esc(m.label)} (${esc(m.id)})</option>`).join(''); $('#model').value = LS.get('model', ''); } } catch (e) {}
-  if (!LS.get('key', '')) $('#setBox').open = true;
-  paintKey();
-  try { const saved = await idb.get('pages'); if (Array.isArray(saved)) pages = saved.map(p => ({...p, status: p.status === 'done' || p.status === 'error' ? p.status : (p.md ? 'done' : '')})); } catch (e) {}
-  renderAll();
-})();
-}
-</script>
+<script type="module" src="app.js"></script>
 </body>
 </html>

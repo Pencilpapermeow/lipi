@@ -8,3 +8,6 @@ test/shot-*.png
 __pycache__/
 *.pyc
 .DS_Store
+# Real-Gemini evaluation output (contains book pages)
+test/out/
+test/shot*.png

@@ -14,6 +14,9 @@
 3. Figures are cropped out of the photo and placed inside the text where they belong.
 4. The API key lives only in the browser's localStorage. Never commit a key; never add analytics or any other network calls.
 
+## Current work: v2
+`FEATURES.md` is the spec for the next version (layout pass, page splitting, perspective crop, enhancement, profiles, zoom tiles, LaTeX check, region re-read, handwriting dictionary, model fallback). `test/fixtures.md` describes the owner's 12 real test pages in `test/pages/` and what the output must contain. v2 may split the app into a few static files (no build step); the rule "single index.html" below applies to v1 only.
+
 ## Files
 - `index.html` — the whole app (HTML + CSS + JS, no build step). Libraries from jsDelivr: marked 12.0.2, DOMPurify 3.5.0, KaTeX 0.16.11. Google Fonts: Noto Sans + Noto Sans Devanagari.
 - `test/mock_test.py` — offline smoke test with a mocked Gemini API (instructions inside). Run it after every change.
@@ -49,7 +52,8 @@
 - Per-page "only re-run double-check" button.
 
 ## Rules when changing the app
-- Keep it a single static `index.html`; no backend, no build step.
+- Keep it static (v1: one `index.html`; v2: a few files allowed), no backend, no build step.
 - Do not weaken the prompts' fidelity rules (no paraphrasing, no solving, LaTeX for all maths, figure rubric).
 - After every change run `python test/mock_test.py` and check there are no JS errors, then look at `test/shot-1.png`.
-- Never commit test photos (book pages) to the public repo.
+- Never commit test photos (book pages) or `test/out/` to the public repo.
+- Talk to the owner in clean, polite Hindi (Latin script), explaining the why before the how.
