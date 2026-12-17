@@ -125,8 +125,8 @@ export function tileBoxes(columns, dense){
 
 /* ---------- [A] quality (greyscale, <=1000 px) ---------- */
 export const QUALITY = {
-  DARK_P95: 95,      // 95th-percentile luminance below this: "andheri" (bright text on a dark slide still passes)
-  BLUR_LAPVAR: 120,  // variance of the 3x3 Laplacian below this: "dhundhli"
+  DARK_P95: 130,     // 95th-percentile luminance below this: "andheri" (bright text on a dark slide still passes)
+  BLUR_LAPVAR: 150, // variance of the 3x3 Laplacian below this: "dhundhli"
 };
 export function quality(img){
   const {width: W, height: H, data: d} = img, n = W * H, g = new Float32Array(n), hist = new Uint32Array(256);
@@ -171,7 +171,14 @@ function background(img){
       out[(y * gw + x) * 3 + c] = fn === 'max' ? acc : acc / k;
     }
     return out; };
-  grid = filt(grid, 'max', 1); grid = filt(grid, 'mean', 2); grid = filt(grid, 'mean', 2);
+  grid = filt(grid, 'max', 1);
+  /* Floor: a large dark area (black screen border, dark banner) is not "paper in shadow".
+     Never let the background estimate fall below 45 % of normal paper brightness,
+     otherwise dividing by it would turn that dark area white. */
+  const cl = i => 0.299 * grid[i * 3] + 0.587 * grid[i * 3 + 1] + 0.114 * grid[i * 3 + 2];
+  const ls = Array.from({length: gw * gh}, (_, i) => cl(i)).sort((a, b) => a - b), floor = 0.45 * ls[Math.floor(ls.length * 0.9)];
+  for (let i = 0; i < gw * gh; i++) { const l = cl(i); if (l < floor) { if (l < 1) grid[i * 3] = grid[i * 3 + 1] = grid[i * 3 + 2] = floor; else for (let c = 0; c < 3; c++) grid[i * 3 + c] *= floor / l; } }
+  grid = filt(grid, 'mean', 2); grid = filt(grid, 'mean', 2);
   return {grid, gw, gh, bs};
 }
 

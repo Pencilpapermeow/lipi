@@ -30,12 +30,13 @@ const ops = {
     return {...r, w: bmp.width, h: bmp.height};
   },
   /* pages: [{quad, columns}] in normalised coords of the photo rotated by `rot`. */
-  async pages({blob, rot, pages, mode, kind}){
+  async pages({blob, rot, pages, mode: mode0, kind}){
     const bmp = await decode(blob), src = draw(bmp, rot, SRC_CAP), out = [];
     for (const pg of pages) {
       const qp = quadToPx(pg.quad, src.width, src.height), [W, H] = quadSize(qp, PAGE_CAP);
       const img = warp(src, qp, W, H);
       let enhanced = false, light = null;
+      const mode = pg.mode || mode0 || 'auto';
       if (mode === 'always') enhanced = true;
       else if (mode === 'auto' && !/^(slide|screenshot)/.test(kind || '')) { light = lightingStats(img); enhanced = !light.even; }
       if (enhanced) enhance(img);

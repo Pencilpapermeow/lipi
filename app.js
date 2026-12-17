@@ -1,7 +1,7 @@
 /* Lipi v2 app. Photos -> [B] layout pass -> [C] split + perspective (worker)
    -> [E] read pass with profile + zoom tiles -> verify -> results. */
 import * as P from './prompts.js';
-import {FIGRE, markers, esc, sections, noneish, parseJSONLoose} from './text.js';
+import {FIGRE, markers, esc, sections, noneish, parseJSONLoose, brokenMath, applyMathFixes} from './text.js';
 import {rotBox, rotQuad, orderQuad, FULL_QUAD, quadArea, normDeg} from './imaging.js';
 
 const $ = s => document.querySelector(s);
@@ -21,7 +21,8 @@ const photoNo = ph => st.photos.indexOf(ph) + 1;
 function sortPages(){ const o = new Map(st.photos.map((p, i) => [p.id, i])); st.pages.sort((a, b) => o.get(a.photoId) - o.get(b.photoId) || a.idx - b.idx); }
 const kindSetting = () => LS.get('kind', 'auto');
 const kindOf = p => { const k = kindSetting(); return k !== 'auto' ? k : (p.kind || 'other'); };
-const enhMode = () => 'never';
+/* [D] "Roshni sudhaar": auto | always | never. A page may override it (p.enhMode); null = follow the setting. */
+const enhMode = () => LS.get('enh', 'auto');
 
 /* ---------------- storage ---------------- */
 const idb = {
@@ -89,8 +90,8 @@ const imgPart = (c, q) => ({inline_data: {mime_type: 'image/jpeg', data: jpeg(c,
 /* Page images: produced by the worker from the photo + quad, kept as JPEG blobs in IndexedDB. */
 async function makePageImages(ph, list){
   if (!list.length) return;
-  const res = await work('pages', {blob: await photoBlob(ph), rot: ph.rot, mode: list[0].enhMode || enhMode(), kind: kindOf(list[0]),
-    pages: list.map(p => ({quad: p.quad, columns: p.columns, dense: p.dense}))});
+  const res = await work('pages', {blob: await photoBlob(ph), rot: ph.rot, kind: kindOf(list[0]),
+    pages: list.map(p => ({quad: p.quad, columns: p.columns, dense: p.dense, mode: p.enhMode || enhMode()}))});
   for (let i = 0; i < list.length; i++) {
     const p = list[i], r = res[i];
     await idb.put('pimg:' + p.id, r.blob);
@@ -209,7 +210,7 @@ async function layoutPass(ph, onWait){
 }
 function newPage(ph, spec, idx, kind){
   return {id: uid(), photoId: ph.id, idx, quad: spec.quad, columns: spec.columns || [], dense: !!spec.dense, meta: spec.meta || {}, kind: kind || 'other',
-    rot: 0, md: '', modelMd: '', figs: [], changes: '', uncertain: '', arithmetic: '', status: '', err: '', enhMode: enhMode()};
+    rot: 0, md: '', modelMd: '', figs: [], changes: '', uncertain: '', arithmetic: '', status: '', err: '', enhMode: null};
 }
 async function dropPage(p){ st.pages = st.pages.filter(x => x !== p); thumbs.delete(p.id); pageBmps.delete(p.id); dropUp(p); await idb.del('pimg:' + p.id).catch(() => {}); }
 async function setPages(ph, specs, kind){
@@ -275,8 +276,11 @@ async function convertPage(p){
       .map((f, i) => ({id: +f.id || i + 1, label: String(f.label || ''), box: rotBox(f.box_2d.map(Number), extra)}));
     p.rot = extra; dropUp(p);
     let md = s1.MARKDOWN; const unc = (s1.UNCERTAIN || '').trim();
+    stage = 'LaTeX jaanch…';
+    const g1 = await fixLatex(md, s => stage = s); md = g1.md;
+    let latexFixed = g1.fixed, latexStill = g1.still;
     for (const n of markers(md)) if (!figs.find(f => f.id === n)) figs.push({id: n, label: '', box: [100, 100, 400, 900]});
-    Object.assign(p, {figs, md, uncertain: noneish(unc) ? '' : unc, changes: '', arithmetic: '', cut: r1.cut, model: r1.model});
+    Object.assign(p, {figs, md, uncertain: noneish(unc) ? '' : unc, changes: '', arithmetic: '', latexFixed: 0, latexBroken: [], cut: r1.cut, model: r1.model});
     await renderPage(p);
     if (verify) {
       stage = 'Double-check (2/2)…';
@@ -290,8 +294,11 @@ async function convertPage(p){
       if (s2.MARKDOWN && !r2.cut && s2.MARKDOWN.length > md.length * 0.75 && before === after) {
         p.md = s2.MARKDOWN; const ch = (s2.CHANGES || '').trim(); p.changes = noneish(ch) ? 'Koi badlaav nahi chahiye tha.' : ch;
         p.arithmetic = noneish(s2.ARITHMETIC) ? '' : (s2.ARITHMETIC || '').trim(); p.model = r2.model;
+        stage = 'LaTeX jaanch…';
+        const g2 = await fixLatex(p.md, s => stage = s); p.md = g2.md; latexFixed += g2.fixed; latexStill = g2.still;
       } else p.changes = 'Double-check ka jawab adhoora tha, isliye pehla version rakha gaya.';
     }
+    p.latexFixed = latexFixed; p.latexBroken = latexStill.map(s => ({tex: s.tex, error: s.error}));
     p.modelMd = p.md; p.status = 'done'; p.at = Date.now();
   } catch (e) {
     p.status = 'error'; p.err = e.message || String(e);
@@ -299,6 +306,20 @@ async function convertPage(p){
   } finally {
     clearInterval(tick); busy.delete(p.id); save(); await renderPage(p); paintTop();
   }
+}
+
+/* [G] after each pass: compile every maths segment with KaTeX; if some fail, one text-only
+   request asks for minimal fixes. Only fixes that now compile are applied. */
+async function fixLatex(md, onWait){
+  const broken = brokenMath(md);
+  if (!broken.length) return {md, fixed: 0, still: []};
+  let fixes = [];
+  try {
+    const r = await gemini([{text: P.latexFixPrompt(broken.slice(0, 40))}], {json: true, onWait});
+    const o = parseJSONLoose(r.text); fixes = Array.isArray(o) ? o : (o?.fixes || o?.segments || []);
+  } catch (e) { if (e.fatal) throw e; }
+  const res = applyMathFixes(md, broken, fixes);
+  return {md: res.md, fixed: res.fixed.length, still: res.still};
 }
 
 async function describeFig(p, f){
@@ -360,11 +381,12 @@ function cardHTML(p){
   const mt = metaText(p.meta);
   let h = `<div class="ph"><img alt="" src="${thumbs.get(p.id) || ''}"><div>
     <h3>${pageTitle(p)} <span class="mute">· P${pageNo(p)}</span></h3>
-    <div class="meta">${esc(KIND_NAME[kindOf(p)] || '')}${mt.length ? ' · ' + esc(mt.join(' · ')) : ''}</div>
-    <div class="st ${cls}">${esc(stx)}</div>
+    <div class="meta">${esc(KIND_NAME[kindOf(p)] || '')}${mt.length ? ' · ' + esc(mt.join(' · ')) : ''}${p.hasImg && p.enhanced ? ' · roshni sudhaari' : ''}</div>
+    <div class="st ${cls}">${esc(stx)}</div>${p.md ? '' : qualityWarn(ph)}
     <div class="row" style="margin-top:8px">
       <button class="pri" data-act="conv" data-p="${p.id}" ${b ? 'disabled' : ''}>${p.md ? 'Dobara convert' : 'Convert'}</button>
       <button data-act="quads" data-ph="${ph.id}" ${b ? 'disabled' : ''}>Pages theek karo</button>
+      <button data-act="view" data-p="${p.id}" ${b ? 'disabled' : ''}>Tasveer</button>
       <button data-act="del" data-p="${p.id}" ${b ? 'disabled' : ''} aria-label="Page hatao">🗑</button>
     </div></div></div>`;
   if (!p.md) return h;
@@ -384,7 +406,9 @@ function cardHTML(p){
   const notes = [
     p.changes && ['Double-check ne kya sudhara', p.changes, false],
     p.uncertain && ['Inhe ek baar khud dekh lijiye', p.uncertain, true],
-    p.arithmetic && ['Ganit mein shak: inhe jaanch lijiye', p.arithmetic, true]].filter(Boolean);
+    p.arithmetic && ['Ganit mein shak: inhe jaanch lijiye', p.arithmetic, true],
+    p.latexBroken?.length && ['LaTeX jo theek nahi ho saka: Text tab mein dekh lijiye', p.latexBroken.map(b => `- \`\` ${b.tex.replace(/\s+/g, ' ')} \`\` — ${b.error.replace(/\s+at position[\s\S]*$/, '')}`).join('\n'), true],
+    p.latexFixed && ['LaTeX jaanch', `${p.latexFixed} jagah ganit ka LaTeX compile nahi ho raha tha; sirf compile hone laayak chhota sudhaar kiya gaya, matlab wahi hai.`, false]].filter(Boolean);
   if (notes.length) h += `<div class="notes">` + notes.map(([t, body, open]) => `<details ${open ? 'open' : ''}><summary>${t}</summary><div class="md">${renderMD(body, () => '')}</div></details>`).join('') + `</div>`;
   h += `<div class="row" style="margin-top:12px"><button data-act="copy1" data-p="${p.id}">Is page ka text copy</button></div></div>`;
   h += `<div class="pane" ${cur === 'txt' ? '' : 'hidden'} data-pane="txt"><textarea class="ed" data-p="${p.id}" aria-label="${pageTitle(p)} ka text">${esc(p.md)}</textarea><div class="mute">Yahan seedhe sudhaar sakte hain. [[FIG n]] jahan likha hai wahan figure ki tasveer lagegi.</div></div>`;
@@ -394,11 +418,21 @@ function cardHTML(p){
     `</div><div class="row" style="margin-top:12px"><button data-act="addfig" data-p="${p.id}">+ Chhoota figure jodo</button></div><p class="mute">Agar kisi figure ka dabba galat kata ho to "Dabba theek karo". Dabba badalne ke baad "Varnan dobara likho" dabaiye taaki varnan nayi tasveer se mel khaaye.</p></div>`;
   return h;
 }
+/* [A] quality warning (never blocks converting) */
+function qualityWarn(ph){
+  const q = ph?.quality; if (!q || (!q.dark && !q.blurry)) return '';
+  const w = q.dark && q.blurry ? 'Photo andheri aur dhundhli hai' : q.dark ? 'Photo andheri hai' : 'Photo dhundhli hai';
+  return `<div class="warn">⚠ ${w} — dobara khinchiye to behtar. Phir bhi convert kar sakte hain.</div>`;
+}
+async function checkQuality(ph){
+  try { const q = await work('quality', {blob: await photoBlob(ph)}); ph.quality = {dark: q.dark, blurry: q.blurry, p95: q.p95, lapVar: q.lapVar}; }
+  catch (e) { ph.quality = {}; }
+}
 function photoCardHTML(ph, thumb){
   const b = busy.has(ph.id);
   const stx = ph.status === 'error' ? 'Galti: ' + ph.err : (ph.status || (ph.layout?.manual ? 'Pages taiyaar, convert hona baaki' : 'Convert hona baaki'));
   return `<div class="ph"><img alt="" src="${thumb}"><div>
-    <h3>Photo ${photoNo(ph)}</h3><div class="st ${ph.status === 'error' ? 'err' : ''}">${esc(stx)}</div>
+    <h3>Photo ${photoNo(ph)}</h3><div class="st ${ph.status === 'error' ? 'err' : ''}">${esc(stx)}</div>${qualityWarn(ph)}
     <div class="row" style="margin-top:8px">
       <button class="pri" data-act="convph" data-ph="${ph.id}" ${b ? 'disabled' : ''}>Convert</button>
       <button data-act="quads" data-ph="${ph.id}" ${b ? 'disabled' : ''}>Pages theek karo</button>
@@ -513,6 +547,38 @@ async function openQuads(ph){
   edButtons([['rl', '↺'], ['rr', '↻'], ['one', 'Ek hi page'], ['add', '+ Page'], ['rm', 'Page hatao'], ['full', 'Poori photo'], ['reset', 'Reset'], ['save', 'Save', 'pri']]);
   showDialog(rotCanvas(bmp, ed.rot, 1600), `Photo ${photoNo(ph)}: pages`, 'Har page ke 4 kone ungli se kheench kar kaagaz ke kinaaron par rakhiye. Kisi page par tap karke use chuniye. Kitaab ka doosra khula page alag page hai; bagal ki patli patti page nahi hai.');
 }
+/* [D] the page image the model reads; compare with the original (no enhancement) and switch it per page */
+async function openView(p){
+  await pageBmp(p);
+  Object.assign(ed, {mode: 'view', p, showOrig: false, origImg: null, box: null});
+  viewUI();
+}
+function viewUI(){
+  const p = ed.p, img = ed.showOrig ? ed.origImg : upright(p, 1600);
+  edButtons([...(p.enhanced ? [['vorig', ed.showOrig ? 'Sudhari hui dikhao' : 'Asli dikhao']] : []), ['venh', p.enhanced ? 'Is page par sudhaar band karo' : 'Is page par sudhaar lagao']]);
+  showDialog(img, `${pageTitle(p)}: ${ed.showOrig ? 'asli tasveer' : p.enhanced ? 'roshni sudhaari tasveer' : 'tasveer'}`,
+    p.enhanced ? 'Model yahi sudhaari hui tasveer padhta hai: kaagaz ek-sa safed, syahi gehri, pen ke rang wahi. Agar kuch fika ya gayab lage to sudhaar band kar dijiye.'
+      : 'Is page par roshni sudhaar nahi laga (roshni pehle se ek-si thi, slide/screenshot tha, ya setting band hai). Chhaaya ho to sudhaar lagaakar dekhiye.');
+}
+async function viewAction(a, btn){
+  const p = ed.p, ph = photoOf(p);
+  if (a === 'vorig') {
+    if (!ed.origImg) {
+      btn.disabled = true;
+      const [r] = await work('pages', {blob: await photoBlob(ph), rot: ph.rot, kind: kindOf(p), pages: [{quad: p.quad, columns: p.columns, dense: p.dense, mode: 'never'}]});
+      const bm = await createImageBitmap(r.blob); ed.origImg = rotCanvas(bm, p.rot, 1600); bm.close?.();
+    }
+    ed.showOrig = !ed.showOrig; return viewUI();
+  }
+  if (a === 'venh') {
+    btn.disabled = true; btn.textContent = 'Bana raha hoon…';
+    p.enhMode = p.enhanced ? 'never' : 'always';
+    await makePageImages(ph, [p]);
+    thumbs.delete(p.id); p.figs.forEach(f => f.src = null);
+    ed.showOrig = false; save(); renderPage(p); viewUI();
+    if (p.md) toast('Tasveer badal gayi. Text par asar ke liye "Dobara convert" dabaiye.', 5000);
+  }
+}
 function nearestCorner(pt){
   const s = cssScale(), W = cv.width, H = cv.height; let best = null, bd = 34 * s;
   ed.quads.forEach((q, qi) => q.forEach(([y, x], ci) => { const d = Math.hypot((x - pt[1]) / 1000 * W, (y - pt[0]) / 1000 * H); if (d < bd && (qi === ed.sel || best === null)) { bd = d; best = [qi, ci]; } }));
@@ -521,6 +587,7 @@ function nearestCorner(pt){
 function inside(q, [y, x]){ let c = false; for (let i = 0, j = 3; i < 4; j = i++) { const [yi, xi] = q[i], [yj, xj] = q[j]; if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c; } return c; }
 
 cv.addEventListener('pointerdown', e => {
+  if (ed.mode === 'view') return;
   cv.setPointerCapture(e.pointerId); const pt = edPt(e);
   if (ed.mode === 'quads') {
     const nc = nearestCorner(pt);
@@ -531,6 +598,7 @@ cv.addEventListener('pointerdown', e => {
   ed.start = pt; ed.box = [...pt, ...pt]; edDraw();
 });
 cv.addEventListener('pointermove', e => {
+  if (ed.mode === 'view') return;
   if (ed.mode === 'quads') { if (!ed.drag) return; const pt = edPt(e); ed.pt = pt; ed.quads[ed.drag[0]][ed.drag[1]] = pt.map(Math.round); return edDraw(); }
   if (!ed.start) return; const [y, x] = edPt(e), [sy, sx] = ed.start; ed.box = [Math.min(sy, y), Math.min(sx, x), Math.max(sy, y), Math.max(sx, x)]; edDraw();
 });
@@ -542,6 +610,7 @@ $('#edClose').onclick = () => $('#dlg').close();
 $('#edBtns').addEventListener('click', async e => {
   const b = e.target.closest('button[data-ed]'); if (!b) return; const a = b.dataset.ed;
   if (ed.mode === 'quads') return quadAction(a, b);
+  if (ed.mode === 'view') return viewAction(a, b).catch(err => toast(err.message, 5000));
   if (a === 'save') return saveBox();
   if (a === 'delfig') { const {p, f} = ed; p.figs = p.figs.filter(x => x !== f); p.md = setDesc(p.md, f.id, '').replace(new RegExp(String.raw`\n?\[\[\s*FIG\s*${f.id}\s*\]\]\n?`, 'i'), '\n'); $('#dlg').close(); save(); renderPage(p); }
 });
@@ -585,13 +654,16 @@ async function quadAction(a, btn){
 
 /* ---------------- events ---------------- */
 async function addFiles(list){
+  const added = [];
   for (const file of list) {
     if (!file.type.startsWith('image/')) continue;
     const ph = {id: uid(), name: file.name, rot: 0, layout: null, status: '', err: ''};
     await idb.put('photo:' + ph.id, file); photoBlobs.set(ph.id, file);
-    st.photos.push(ph);
+    st.photos.push(ph); added.push(ph);
   }
   save(); renderAll();
+  for (const ph of added) await checkQuality(ph);
+  if (added.length) { save(); renderAll(); }
 }
 $('#cam').onchange = e => { const fs = [...e.target.files]; e.target.value = ''; addFiles(fs); };
 $('#gal').onchange = e => { const fs = [...e.target.files]; e.target.value = ''; addFiles(fs); };
@@ -614,6 +686,7 @@ $('#pages').addEventListener('click', async e => {
     try { if (!p.hasImg) await makePageImages(pph, [p]); busy.delete(pph.id); await convertPage(p); } catch (err) { toast(err.message, 6000); } finally { busy.delete(pph.id); renderAll(); } }
   else if (act === 'convph' && ph) convertPhoto(ph).catch(err => toast(err.message, 6000));
   else if (act === 'quads' && ph) openQuads(ph);
+  else if (act === 'view' && p) openView(p);
   else if (act === 'del' && p) { if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = 'Pakka hatao?'; return; } const pph = photoOf(p); await dropPage(p); if (!pagesOf(pph).length) await dropPhoto(pph); else pagesOf(pph).forEach((x, i) => x.idx = i); save(); renderAll(); }
   else if (act === 'delph' && ph) { if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = 'Pakka hatao?'; return; } await dropPhoto(ph); save(); renderAll(); }
   else if (act === 'tab' && p) { tab.set(p.id, b.dataset.t); renderPage(p); }
@@ -668,6 +741,7 @@ $('#loadModels').onclick = loadModels;
 $('#model').onchange = e => { LS.set('model', e.target.value); paintKey(); };
 $('#verify').onchange = e => LS.set('verify', e.target.checked ? '1' : '0');
 $('#kind').onchange = e => { LS.set('kind', e.target.value); renderAll(); };
+$('#enh').onchange = e => LS.set('enh', e.target.value);
 
 /* ---------------- boot ---------------- */
 async function loadState(){
@@ -689,6 +763,7 @@ async function loadState(){
   $('#key').value = LS.get('key', ''); $('#verify').checked = LS.get('verify', '1') === '1';
   const k = {print: 'textbook', hand: 'notebook'}[LS.get('kind', 'auto')] || LS.get('kind', 'auto'); LS.set('kind', k);
   $('#kind').value = [...$('#kind').options].some(o => o.value === k) ? k : 'auto';
+  $('#enh').value = ['auto', 'always', 'never'].includes(enhMode()) ? enhMode() : 'auto';
   const ms = LSJ.get('models', []); if (ms.length) { fillModels(ms); $('#model').value = LS.get('model', ''); }
   if (!LS.get('key', '')) $('#setBox').open = true;
   paintKey();
@@ -696,7 +771,10 @@ async function loadState(){
   for (const p of st.pages) if (p.status && p.status !== 'done' && p.status !== 'error') p.status = p.md ? 'done' : '';
   for (const ph of st.photos) if (ph.status && ph.status !== 'error') ph.status = '';
   renderAll();
+  const unchecked = st.photos.filter(ph => !ph.quality);
+  for (const ph of unchecked) await checkQuality(ph);
+  if (unchecked.length) { save(); renderAll(); }
 })();
 
 /* test hooks (used by test/mock_test.py; harmless in normal use) */
-window.__lipi = {st, parseLayout, rotateLayout, save};
+window.__lipi = {st, parseLayout, rotateLayout, save, fixLatex};

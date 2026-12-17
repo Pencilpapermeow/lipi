@@ -9,9 +9,9 @@ Exit code 1 if any check fails.
 
 It does NOT check real transcription quality: that is test/real_eval.py (needs a key).
 """
-import base64, io, json, os, pathlib, sys, threading, time, functools
+import base64, io, json, os, pathlib, re, sys, threading, time, functools
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
-from PIL import Image, ImageOps
+from PIL import Image, ImageOps, ImageFilter, ImageEnhance
 from playwright.sync_api import sync_playwright
 
 T = pathlib.Path(__file__).resolve().parent
@@ -32,6 +32,16 @@ FX = {k: PG / v for k, v in {
 }.items()}
 for k, p in FX.items():
     assert p.exists(), f'missing fixture {p.name} in test/pages/'
+ALL = sorted(p for p in PG.iterdir() if p.suffix.lower() in ('.jpg', '.jpeg', '.png'))
+
+# [A] quality calibration variants: every fixture blurred (6 px Gaussian) and darkened (35 %), in test/out (git-ignored)
+VAR = T / 'out' / 'variants'
+VAR.mkdir(parents=True, exist_ok=True)
+for p in ALL:
+    for tag, fn in (('blur6', lambda im: im.filter(ImageFilter.GaussianBlur(6))), ('dark35', lambda im: ImageEnhance.Brightness(im).enhance(0.35))):
+        out = VAR / f'{p.stem}__{tag}.jpg'
+        if not out.exists():
+            fn(ImageOps.exif_transpose(Image.open(p)).convert('RGB')).save(out, quality=90)
 
 RESULTS = []
 def check(name, cond, info=''):
@@ -95,13 +105,18 @@ $$\frac{{mv^2}}{{r}} = N - mg$$
 [[FIG 2]]
 > **Figure 2:** second description.'''
 
+# [G] a page whose transcription has broken LaTeX: one the fix request repairs, one it cannot
+BROKEN = r'''
+
+Half of it: $\frac{1}{2$ and a macro $\notacommand{x}$.'''
+
 def read_reply(tag, rot=0):
     return f'''===ROTATION===
 {rot}
 ===FIGURES===
 [{{"id":1,"label":"figure A","box_2d":[150,520,300,850]}},{{"id":2,"label":"figure B","box_2d":[700,500,950,900]}}]
 ===MARKDOWN===
-{read_md(tag)}
+{read_md(tag) + (BROKEN if tag == 'p158' else '')}
 ===UNCERTAIN===
 - a digit [?]'''
 
@@ -131,7 +146,17 @@ def gem(route):
         out = read_reply(tag, 90 if tag == 'fallback' else 0)
     elif t.startswith('You are a meticulous'):
         c['kind'] = 'verify'
-        out = '===CHANGES===\n- fixed something\n===ARITHMETIC===\nnone\n===MARKDOWN===\n' + t.split('DRAFT:\n', 1)[1]
+        draft = t.split('DRAFT:\n', 1)[1]
+        c['tag'] = 'p159' if 'Page p159' in draft else 'p158' if 'Page p158' in draft else 'other'
+        c['draft'] = draft
+        arith = '- line 3: $2 + 3 = 6$ does not add up' if c['tag'] == 'p159' else 'none'
+        out = '===CHANGES===\n- fixed something\n===ARITHMETIC===\n' + arith + '\n===MARKDOWN===\n' + draft
+    elif t.startswith('These LaTeX segments'):
+        c['kind'] = 'latexfix'
+        segs = re.findall(r'--- i = (\d+) \((?:display|inline)\)\nLaTeX: (.*)', t)
+        c['segs'] = segs
+        # fixes the unclosed brace; returns the unknown macro unchanged (still broken -> must be listed in notes)
+        out = json.dumps([{'i': int(i), 'fixed': tex + '}' if tex.endswith('{2') else tex} for i, tex in segs])
     elif t.startswith('Image 1 is a study'):
         c['kind'] = 'desc'; out = r'> **Figure 1:** redone description with $\theta$.'
     else:
@@ -202,6 +227,46 @@ def pure_tests(pg):
     check('layout parse: no pages -> error (falls back to v1)', r['parseEmpty'])
     check('warp: quad centre lands in page centre', r['warpCenterRed'] > 200 and r['warpCornerBlack'] < 30, r)
 
+    k = pg.evaluate(r'''async () => { const X = await import('./text.js');
+      const md = 'ok $x^2$ and $$\\frac{a}{b}$$ bad $\\frac{1}{2$ and $\\notacommand{y}$ chem $\\text{H}_2\\text{O}$';
+      const br = X.brokenMath(md);
+      const fx = X.applyMathFixes(md, br, [{i: br[0].i, fixed: '\\frac{1}{2}'}, {i: br[1].i, fixed: '\\alsobad{y}'}]);
+      return {n: X.mathSegments(md).length, broken: br.map(b => b.tex), good: X.katexError('\\sqrt{x}', false) === null, md: fx.md, fixed: fx.fixed.length, still: fx.still.map(s => s.tex)}; }''')
+    check('KaTeX check: finds exactly the 2 broken segments', k['n'] == 5 and k['broken'] == ['\\frac{1}{2', '\\notacommand{y}'] and k['good'], k)
+    check('KaTeX check: only fixes that compile are applied', k['fixed'] == 1 and '$\\frac{1}{2}$' in k['md'] and '$\\notacommand{y}$' in k['md'] and k['still'] == ['\\notacommand{y}'], k)
+
+    files = ['test/pages/' + p.name for p in ALL]
+    e = pg.evaluate('''async (files) => { const I = await import('./imaging.js'), out = {};
+      const load = async (f, max) => { const bm = await createImageBitmap(await (await fetch(f)).blob(), {imageOrientation: 'from-image'});
+        const s = Math.min(1, max / Math.max(bm.width, bm.height)), c = new OffscreenCanvas(Math.round(bm.width * s), Math.round(bm.height * s)), x = c.getContext('2d');
+        x.drawImage(bm, 0, 0, c.width, c.height); return x.getImageData(0, 0, c.width, c.height); };
+      const L = (q, i) => 0.299 * q[i] + 0.587 * q[i + 1] + 0.114 * q[i + 2];
+      for (const f of files) {
+        const a = await load(f, 1600), d0 = new Uint8ClampedArray(a.data), n = d0.length / 4;
+        I.enhance(a); const d = a.data;
+        const lum = new Float32Array(n); for (let k = 0; k < n; k++) lum[k] = L(d0, k * 4);
+        const thr = Float32Array.from(lum).sort()[Math.floor(n * 0.04)];   // darkest 4 % = ink
+        let ink = 0, inkAfter = 0, inkWhite = 0, red = 0, rb = 0, ra = 0;
+        for (let k = 0, i = 0; k < n; k++, i += 4) {
+          if (lum[k] <= thr) { ink++; const la = L(d, i); inkAfter += la; if (la > 200) inkWhite++; }
+          if (d0[i] > 90 && d0[i] > d0[i + 1] + 45 && d0[i] > d0[i + 2] + 45) { red++; rb += d0[i] - Math.max(d0[i + 1], d0[i + 2]); ra += d[i] - Math.max(d[i + 1], d[i + 2]); }
+        }
+        const name = f.split('/').pop(), stem = name.replace(/\\.[^.]+$/, '');
+        const qs = {}; for (const [t, g] of [['orig', f], ['blur6', `test/out/variants/${stem}__blur6.jpg`], ['dark35', `test/out/variants/${stem}__dark35.jpg`]]) qs[t] = I.quality(await load(g, 1000));
+        out[name] = {inkBefore: Math.round(thr), inkAfter: Math.round(inkAfter / ink), inkWhitePct: 100 * inkWhite / ink, red, redBefore: red ? rb / red : 0, redAfter: red ? ra / red : 0, q: qs};
+      } return out; }''', files)
+    bad_ink = {n: (v['inkBefore'], v['inkAfter'], round(v['inkWhitePct'], 2)) for n, v in e.items() if v['inkAfter'] > 90 or v['inkWhitePct'] > 1}
+    check(f'enhancement on all {len(e)} fixtures: ink stays dark, none turns white', not bad_ink and len(e) >= 11, bad_ink)
+    reds = {n: (v['red'], round(v['redBefore']), round(v['redAfter'])) for n, v in e.items() if n[:2] in ('08', '09', '10')}
+    check('enhancement keeps red notes red (R >> G,B) on 08/09/10', len(reds) == 3 and all(r > 500 and a > 40 and a >= 0.8 * b for r, b, a in reds.values()), reds)
+    flag = lambda q: q['dark'] or q['blurry']
+    passing = [n for n, v in e.items() if flag(v['q']['orig'])]
+    check('quality: every fixture passes (no warning)', not passing, {n: e[n]['q']['orig'] for n in passing})
+    nb = [n for n, v in e.items() if not v['q']['blur6']['blurry']]
+    check('quality: every 6 px-blurred variant is flagged blurry', not nb, {n: e[n]['q']['blur6'] for n in nb})
+    nd = [n for n, v in e.items() if not v['q']['dark35']['dark']]
+    check('quality: every 35 %-dark variant is flagged dark', not nd, {n: e[n]['q']['dark35'] for n in nd})
+
 with sync_playwright() as pw:
     b = pw.chromium.launch()
     ctx = b.new_context(viewport={'width': 800, 'height': 1280})
@@ -256,6 +321,52 @@ with sync_playwright() as pw:
     check('layout failure falls back to one whole-photo page (v1)', ph[pids[3]]['fallback'] and len(fb) == 1 and fb[0]['md'])
     check('fallback page honours ROTATION from the read pass', fb[0]['rot'] == 90, fb[0]['rot'])
     check('verify pass ran for every page', len([c for c in calls if c['kind'] == 'verify']) == 5)
+
+    # [F] verify additions
+    vers = {c['tag']: c for c in calls if c['kind'] == 'verify'}
+    v158 = vers.get('p158', {'text': ''})['text']
+    check('verify prompt has the profile, page metadata and ARITHMETIC', 'PRINTED PAGE RULES' in v158 and 'printed page number: 158' in v158 and '===ARITHMETIC===' in v158)
+    p159 = pg.evaluate(f"__lipi.st.pages.find(p => p.id === '{spread[1]['id']}').arithmetic")
+    check('ARITHMETIC doubts kept as notes, page text unchanged', '2 + 3 = 6' in (p159 or '') and '2 + 3 = 6' not in spread[1]['md'], p159)
+    notes159 = pg.inner_text(f'#pg-{spread[1]["id"]} .notes')
+    check('card shows "Ganit mein shak" note', 'Ganit mein shak' in notes159)
+
+    # [G] LaTeX check and fix
+    fx = [c for c in calls if c['kind'] == 'latexfix']
+    check('[G] broken LaTeX triggers a text-only fix request (after read and after verify)', len(fx) == 2 and all(c['nparts'] == 1 for c in fx) and len(fx[0]['segs']) == 2 and len(fx[1]['segs']) == 1, [(c['nparts'], c.get('segs')) for c in fx])
+    md158 = spread[0]['md']
+    check('[G] the fix that compiles is applied', r'$\frac{1}{2}$' in md158 and r'$\frac{1}{2$' not in md158)
+    check('[G] verify got the fixed draft', r'$\frac{1}{2}$' in vers.get('p158', {'draft': ''})['draft'])
+    check('[G] the segment still broken is kept as written and listed in the notes',
+          r'\notacommand{x}' in md158 and 'LaTeX jo theek nahi' in pg.inner_text(f'#pg-{spread[0]["id"]} .notes') and 'notacommand' in pg.inner_text(f'#pg-{spread[0]["id"]} .notes'))
+    pg.locator(f'#pg-{spread[0]["id"]} .notes').screenshot(path=str(T / 'shot-4-notes.png'))
+    check('[G] other pages (no broken LaTeX) make no fix request', all('Page p158' in c['text'] or 'notacommand' in c['text'] for c in fx))
+
+    # [D] enhancement: auto mode skips slides, flattens uneven notebook photos
+    enh = pg.evaluate('Object.fromEntries(__lipi.st.pages.map(p => [p.id, p.enhanced]))')
+    check('[D] auto: slide page not enhanced', enh[sl['id']] is False, enh)
+    check('[D] auto: unevenly lit notebook page enhanced', enh[note[0]['id']] is True, enh)
+    nid = note[0]['id']
+    check('[D] card says "roshni sudhaari"', 'roshni sudhaari' in pg.inner_text(f'#pg-{nid} .meta'))
+    pg.click(f'#pg-{nid} [data-act=view]'); time.sleep(0.6)
+    t1 = pg.inner_text('#edTitle')
+    pg.click('#edBtns [data-ed=vorig]'); wait_until(lambda: 'asli' in pg.inner_text('#edTitle'), 15)
+    t2 = pg.inner_text('#edTitle')
+    pg.screenshot(path=str(T / 'shot-3-tasveer.png'))
+    check('[D] "Tasveer": enhanced vs original view', 'sudhaari' in t1 and 'asli' in t2, (t1, t2))
+    pg.click('#edBtns [data-ed=venh]')
+    ok = wait_until(lambda: pg.evaluate(f"(p => p.enhMode === 'never' && p.enhanced === false)(__lipi.st.pages.find(p => p.id === '{nid}'))"), 20)
+    check('[D] per-page switch turns enhancement off and remakes the page image', ok)
+    pg.click('#edClose'); time.sleep(0.2)
+
+    # [A] quality warning: a darkened photo gets a non-blocking warning on its card
+    pg.set_input_files('#gal', [str(VAR / (FX['print01'].stem + '__dark35.jpg'))])
+    wait_until(lambda: len(pg.query_selector_all('.card .warn')) >= 1, 20)
+    warns = pg.eval_on_selector_all('.card .warn', 'e => e.map(x => x.textContent)')
+    check('[A] dark photo shows "Photo andheri hai" (and the good photos show nothing)', len(warns) == 1 and 'Photo andheri' in warns[0], warns)
+    darkph = pg.evaluate('__lipi.st.photos.at(-1).id')
+    check('[A] the warning does not block: Convert button is enabled', pg.is_enabled(f'#ph-{darkph} [data-act=convph]'))
+    pg.click(f'#ph-{darkph} [data-act=delph]'); pg.click(f'#ph-{darkph} [data-act=delph]'); time.sleep(0.5)
     pg.screenshot(path=str(T / 'shot-1.png'), full_page=True)
 
     # figure box editor + describe (v1 features still work)
