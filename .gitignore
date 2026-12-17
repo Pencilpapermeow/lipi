@@ -1,0 +1,10 @@
+# Book-page photos used for testing: never publish them
+test/pages/
+# Test dependencies and outputs
+node_modules/
+test/package.json
+test/package-lock.json
+test/shot-*.png
+__pycache__/
+*.pyc
+.DS_Store
